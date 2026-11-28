@@ -1,21 +1,64 @@
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
+
+import DashboardLayout from './layouts/DashboardLayout'
+import Dashboard from './pages/Dashboard'
+
 function App() {
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center">
-      <div className="text-center">
-        <h1 className="text-5xl font-bold text-green-400">
-          EnergySense AI
-        </h1>
+    <BrowserRouter>
+      <Routes>
+        <Route element={<DashboardLayout />}>
+          <Route path="/" element={<Dashboard />} />
 
-        <p className="mt-4 text-slate-300 text-lg">
-          Smart Energy Monitoring Platform
-        </p>
+          {/* Placeholder pages - we'll build these later */}
+          <Route
+            path="/monitoring"
+            element={<PlaceholderPage title="Live Monitoring" />}
+          />
 
-        <div className="mt-8 inline-block rounded-xl border border-slate-700 bg-slate-900 px-6 py-4">
-          <p className="text-green-400 font-medium">
-            Tailwind CSS is working! ✓
-          </p>
-        </div>
-      </div>
+          <Route
+            path="/analytics"
+            element={<PlaceholderPage title="Energy Analytics" />}
+          />
+
+          <Route
+            path="/devices"
+            element={<PlaceholderPage title="Devices" />}
+          />
+
+          <Route
+            path="/forecasting"
+            element={<PlaceholderPage title="AI Forecasts" />}
+          />
+
+          <Route
+            path="/alerts"
+            element={<PlaceholderPage title="Alerts" />}
+          />
+
+          <Route
+            path="/recommendations"
+            element={<PlaceholderPage title="Recommendations" />}
+          />
+
+          <Route
+            path="/settings"
+            element={<PlaceholderPage title="Settings" />}
+          />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  )
+}
+
+function PlaceholderPage({ title }: { title: string }) {
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-8">
+      <h1 className="text-2xl font-bold text-white">{title}</h1>
+
+      <p className="mt-2 text-slate-400">
+        This page will be developed in a future milestone.
+      </p>
     </div>
   )
 }
