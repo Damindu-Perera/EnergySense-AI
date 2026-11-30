@@ -1,0 +1,52 @@
+"""
+Main FastAPI application for EnergySense AI.
+"""
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.app.core.config import settings
+
+
+app = FastAPI(
+    title=settings.app_name,
+    description="Smart Energy Monitoring, Forecasting & Optimization Platform API",
+    version=settings.app_version,
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+
+# CORS configuration
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/", tags=["Root"])
+def root():
+    """Root endpoint providing basic API information."""
+
+    return {
+        "name": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.app_env,
+        "message": "EnergySense AI API is running",
+        "docs": "/docs",
+    }
+
+
+@app.get("/api/v1/health", tags=["Health"])
+def health_check():
+    """Basic application health check."""
+
+    return {
+        "status": "healthy",
+        "application": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.app_env,
+    }
