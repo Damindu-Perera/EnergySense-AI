@@ -1,12 +1,15 @@
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .models import DeviceConfig
 
 
 class SimulatedDevice:
     """
-    Simulates the behavior and power consumption of an electrical device.
+    Stateful simulator for electrical appliances.
+
+    Devices maintain operating states over time instead of randomly
+    changing their state on every telemetry interval.
     """
 
     def __init__(
@@ -17,27 +20,39 @@ class SimulatedDevice:
         self.config = config
         self.rng = rng or random.Random()
 
+        # General device state
         self.is_active = False
+        self.state_initialized = False
+        self.state_until: datetime | None = None
+
+        # Washing machine state
         self.washing_cycle_start: datetime | None = None
+        self.washing_cycle_duration_minutes = 60
+
+        # Lighting occupancy state
+        self.is_occupied = False
 
     def generate_power(self, timestamp: datetime) -> float:
         """
-        Generate power consumption based on device type and time.
+        Generate power consumption according to device behavior.
 
         Returns:
             Power consumption in watts.
         """
 
+        if timestamp.tzinfo is None:
+            raise ValueError("timestamp must be timezone-aware")
+
         device_type = self.config.device_type.lower()
 
         if device_type == "hvac":
-            return self._simulate_hvac()
+            return self._simulate_hvac(timestamp)
 
         if device_type == "water_heater":
-            return self._simulate_water_heater()
+            return self._simulate_water_heater(timestamp)
 
         if device_type == "refrigerator":
-            return self._simulate_refrigerator()
+            return self._simulate_refrigerator(timestamp)
 
         if device_type == "lighting":
             return self._simulate_lighting(timestamp)
@@ -45,36 +60,123 @@ class SimulatedDevice:
         if device_type == "washing_machine":
             return self._simulate_washing_machine(timestamp)
 
-        # Unknown device: generate low standby consumption.
+        # Unknown devices use low standby consumption.
         return self._random_power(1, 5)
 
-    def _random_power(self, minimum: float, maximum: float) -> float:
+    # --------------------------------------------------
+    # General helpers
+    # --------------------------------------------------
+
+    def _random_power(
+        self,
+        minimum: float,
+        maximum: float,
+    ) -> float:
+        """Generate random power within a specified range."""
+
+        minimum = max(0.0, minimum)
+        maximum = min(maximum, self.config.rated_power_w)
+
+        if minimum > maximum:
+            return maximum
+
         return self.rng.uniform(minimum, maximum)
 
-    # ─────────────────────────────────────────────
-    # HVAC
-    # ─────────────────────────────────────────────
+    def _initialize_state(
+        self,
+        timestamp: datetime,
+        initial_active_probability: float = 0.0,
+        inactive_minutes: tuple[int, int] = (10, 30),
+        active_minutes: tuple[int, int] = (10, 30),
+    ) -> None:
+        """Initialize a device's operating state."""
 
-    def _simulate_hvac(self) -> float:
-        """
-        HVAC cycles between active and inactive states.
-        """
+        if self.state_initialized:
+            return
 
-        if self.is_active:
-            # HVAC has a chance to switch off each simulation cycle.
-            if self.rng.random() < 0.10:
-                self.is_active = False
-                return self._random_power(5, 30)
+        self.is_active = (
+            self.rng.random() < initial_active_probability
+        )
 
-            return self._random_power(
-                self.config.rated_power_w * 0.40,
-                self.config.rated_power_w,
+        self.state_initialized = True
+
+        self._schedule_next_transition(
+            timestamp,
+            inactive_minutes,
+            active_minutes,
+        )
+
+    def _schedule_next_transition(
+        self,
+        timestamp: datetime,
+        inactive_minutes: tuple[int, int],
+        active_minutes: tuple[int, int],
+    ) -> None:
+        """Schedule the next state transition."""
+
+        duration_range = (
+            active_minutes if self.is_active else inactive_minutes
+        )
+
+        duration = self.rng.randint(
+            duration_range[0],
+            duration_range[1],
+        )
+
+        self.state_until = timestamp + timedelta(minutes=duration)
+
+    def _update_cycling_state(
+        self,
+        timestamp: datetime,
+        inactive_minutes: tuple[int, int],
+        active_minutes: tuple[int, int],
+        initial_active_probability: float = 0.0,
+    ) -> None:
+        """Update a device's state when its scheduled time expires."""
+
+        self._initialize_state(
+            timestamp=timestamp,
+            initial_active_probability=initial_active_probability,
+            inactive_minutes=inactive_minutes,
+            active_minutes=active_minutes,
+        )
+
+        if self.state_until is None:
+            return
+
+        if timestamp >= self.state_until:
+            self.is_active = not self.is_active
+
+            self._schedule_next_transition(
+                timestamp,
+                inactive_minutes,
+                active_minutes,
             )
 
-        # When inactive, HVAC may start operating.
-        if self.rng.random() < 0.08:
-            self.is_active = True
+    # --------------------------------------------------
+    # HVAC
+    # --------------------------------------------------
 
+    def _simulate_hvac(self, timestamp: datetime) -> float:
+        """
+        HVAC operates in longer heating/cooling cycles.
+
+        OFF:
+            Low standby consumption.
+
+        ON:
+            Variable power between approximately 40% and 100%
+            of rated power.
+        """
+
+        self._update_cycling_state(
+            timestamp=timestamp,
+            inactive_minutes=(10, 30),
+            active_minutes=(15, 45),
+            initial_active_probability=0.15,
+        )
+
+        if self.is_active:
             return self._random_power(
                 self.config.rated_power_w * 0.40,
                 self.config.rated_power_w,
@@ -82,28 +184,29 @@ class SimulatedDevice:
 
         return self._random_power(5, 30)
 
-    # ─────────────────────────────────────────────
-    # Water Heater
-    # ─────────────────────────────────────────────
+    # --------------------------------------------------
+    # Water heater
+    # --------------------------------------------------
 
-    def _simulate_water_heater(self) -> float:
+    def _simulate_water_heater(
+        self,
+        timestamp: datetime,
+    ) -> float:
         """
-        Water heater periodically switches on to heat water.
+        Water heater cycles based on heating demand.
+
+        Heating periods are longer than short telemetry intervals,
+        with low consumption between heating cycles.
         """
+
+        self._update_cycling_state(
+            timestamp=timestamp,
+            inactive_minutes=(20, 60),
+            active_minutes=(10, 30),
+            initial_active_probability=0.05,
+        )
 
         if self.is_active:
-            if self.rng.random() < 0.04:
-                self.is_active = False
-                return self._random_power(2, 10)
-
-            return self._random_power(
-                self.config.rated_power_w * 0.90,
-                self.config.rated_power_w,
-            )
-
-        if self.rng.random() < 0.03:
-            self.is_active = True
-
             return self._random_power(
                 self.config.rated_power_w * 0.90,
                 self.config.rated_power_w,
@@ -111,28 +214,32 @@ class SimulatedDevice:
 
         return self._random_power(2, 10)
 
-    # ─────────────────────────────────────────────
+    # --------------------------------------------------
     # Refrigerator
-    # ─────────────────────────────────────────────
+    # --------------------------------------------------
 
-    def _simulate_refrigerator(self) -> float:
+    def _simulate_refrigerator(
+        self,
+        timestamp: datetime,
+    ) -> float:
         """
-        Refrigerator compressor cycles on and off.
+        Refrigerator compressor cycles periodically.
+
+        Compressor OFF:
+            Low standby consumption.
+
+        Compressor ON:
+            Higher consumption during cooling.
         """
+
+        self._update_cycling_state(
+            timestamp=timestamp,
+            inactive_minutes=(8, 20),
+            active_minutes=(5, 15),
+            initial_active_probability=0.10,
+        )
 
         if self.is_active:
-            if self.rng.random() < 0.12:
-                self.is_active = False
-                return self._random_power(3, 8)
-
-            return self._random_power(
-                self.config.rated_power_w * 0.70,
-                self.config.rated_power_w,
-            )
-
-        if self.rng.random() < 0.15:
-            self.is_active = True
-
             return self._random_power(
                 self.config.rated_power_w * 0.70,
                 self.config.rated_power_w,
@@ -140,86 +247,124 @@ class SimulatedDevice:
 
         return self._random_power(3, 8)
 
-    # ─────────────────────────────────────────────
+    # --------------------------------------------------
     # Lighting
-    # ─────────────────────────────────────────────
+    # --------------------------------------------------
 
-    def _simulate_lighting(self, timestamp: datetime) -> float:
+    def _simulate_lighting(
+        self,
+        timestamp: datetime,
+    ) -> float:
         """
-        Lighting consumption depends on time of day.
+        Lighting behavior depends on time of day and occupancy.
+
+        During daytime:
+            Lights are normally off.
+
+        During evening/night:
+            Occupancy increases the probability of lighting usage.
         """
 
         hour = timestamp.hour
 
-        # Lights are more likely to be used during evening/night.
+        # Daytime: 06:00–18:00
         if 6 <= hour < 18:
-            if self.rng.random() < 0.10:
+            self.is_occupied = self.rng.random() < 0.20
+
+            if self.is_occupied:
                 return self._random_power(
-                    self.config.rated_power_w * 0.20,
-                    self.config.rated_power_w,
+                    self.config.rated_power_w * 0.10,
+                    self.config.rated_power_w * 0.50,
                 )
 
             return self._random_power(0, 10)
 
-        return self._random_power(
-            self.config.rated_power_w * 0.30,
-            self.config.rated_power_w,
-        )
+        # Evening and nighttime
+        self.is_occupied = self.rng.random() < 0.75
 
-    # ─────────────────────────────────────────────
-    # Washing Machine
-    # ─────────────────────────────────────────────
+        if self.is_occupied:
+            return self._random_power(
+                self.config.rated_power_w * 0.30,
+                self.config.rated_power_w,
+            )
+
+        return self._random_power(0, 10)
+
+    # --------------------------------------------------
+    # Washing machine
+    # --------------------------------------------------
 
     def _simulate_washing_machine(
         self,
         timestamp: datetime,
     ) -> float:
         """
-        Simulates a washing machine through simplified operating phases.
+        Simulate a washing machine with operating phases.
+
+        Cycle:
+            0–15 minutes: Water heating
+            15–40 minutes: Washing
+            40–55 minutes: Spinning
+            55–60 minutes: Finishing
+
+        The machine remains idle between cycles.
         """
 
+        # Start a new cycle when idle.
         if self.washing_cycle_start is None:
-            # Small chance of a new washing cycle starting.
+
+            # Low probability of starting a new wash cycle.
             if self.rng.random() < 0.005:
                 self.washing_cycle_start = timestamp
                 self.is_active = True
 
+                self.washing_cycle_duration_minutes = (
+                    self.rng.randint(55, 75)
+                )
+
             else:
+                self.is_active = False
                 return self._random_power(1, 5)
 
         elapsed_minutes = (
             timestamp - self.washing_cycle_start
         ).total_seconds() / 60
 
-        # Washing cycle lasts approximately 60 minutes.
-        if elapsed_minutes >= 60:
+        cycle_duration = (
+            self.washing_cycle_duration_minutes
+        )
+
+        # Cycle completed
+        if elapsed_minutes >= cycle_duration:
             self.washing_cycle_start = None
             self.is_active = False
 
             return self._random_power(1, 5)
 
-        # Phase 1: Water heating (0–15 minutes)
+        self.is_active = True
+
+        # Phase 1: Water heating
         if elapsed_minutes < 15:
             return self._random_power(
                 self.config.rated_power_w * 0.70,
                 self.config.rated_power_w,
             )
 
-        # Phase 2: Washing (15–40 minutes)
+        # Phase 2: Washing
         if elapsed_minutes < 40:
             return self._random_power(
                 self.config.rated_power_w * 0.15,
                 self.config.rated_power_w * 0.35,
             )
 
-        # Phase 3: Spinning (40–55 minutes)
+        # Phase 3: Spinning
         if elapsed_minutes < 55:
             return self._random_power(
                 self.config.rated_power_w * 0.40,
                 self.config.rated_power_w * 0.70,
             )
 
-        # Phase 4: Finishing (55–60 minutes)
+        # Phase 4: Finishing
         return self._random_power(
             self.config.rated_power_w * 0.05,
             self.config.rated_power_w * 0.15,
