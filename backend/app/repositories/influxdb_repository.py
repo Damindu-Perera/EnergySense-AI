@@ -1,29 +1,24 @@
-"""
-InfluxDB repository for EnergySense AI telemetry.
-
-This module is responsible for:
-- Creating an InfluxDB connection
-- Converting TelemetryReading objects into InfluxDB points
-- Writing telemetry data to InfluxDB
-- Checking database connectivity
-- Closing database resources
-"""
-
-import os
 from typing import Optional
 
 from influxdb_client import InfluxDBClient, Point, WritePrecision
 from influxdb_client.client.write_api import SYNCHRONOUS
 
-from iot.simulator.models import TelemetryReading
+from backend.app.core.config import settings
 
 
 class InfluxDBRepository:
-    """
-    Repository responsible for storing telemetry in InfluxDB.
-    """
+    """Repository for reading and writing EnergySense AI telemetry."""
 
     MEASUREMENT = "energy_telemetry"
+
+    TELEMETRY_FIELDS = (
+        "power_w",
+        "voltage_v",
+        "current_a",
+        "energy_wh",
+        "frequency_hz",
+        "power_factor",
+    )
 
     def __init__(
         self,
@@ -31,36 +26,17 @@ class InfluxDBRepository:
         token: Optional[str] = None,
         org: Optional[str] = None,
         bucket: Optional[str] = None,
-        client: Optional[InfluxDBClient] = None,
-    ) -> None:
-        """
-        Initialize the InfluxDB repository.
+        client=None,
+    ):
+        """Initialize the InfluxDB repository."""
 
-        Configuration can be supplied directly or loaded from environment
-        variables.
-        """
-
-        self.url = url or os.getenv(
-            "INFLUXDB_URL",
-            "http://localhost:8086",
-        )
-
-        self.token = token or os.getenv("INFLUXDB_TOKEN")
-
-        self.org = org or os.getenv(
-            "INFLUXDB_ORG",
-            "energysense",
-        )
-
-        self.bucket = bucket or os.getenv(
-            "INFLUXDB_BUCKET",
-            "energy",
-        )
+        self.url = url or settings.influxdb_url
+        self.token = token or settings.influxdb_token
+        self.org = org or settings.influxdb_org
+        self.bucket = bucket or settings.influxdb_bucket
 
         if not self.token:
-            raise ValueError(
-                "INFLUXDB_TOKEN must be configured"
-            )
+            raise ValueError("InfluxDB token is required.")
 
         self._client = client or InfluxDBClient(
             url=self.url,
@@ -74,35 +50,33 @@ class InfluxDBRepository:
 
     def create_point(
         self,
-        reading: TelemetryReading,
-        device_type: str = "unknown",
+        reading,
+        device_type: str,
     ) -> Point:
-        """
-        Convert a telemetry reading into an InfluxDB Point.
-        """
+        """Convert telemetry reading into an InfluxDB Point."""
 
-        return (
+        point = (
             Point(self.MEASUREMENT)
             .tag("site_id", reading.site_id)
             .tag("device_id", reading.device_id)
             .tag("device_type", device_type)
-            .field("power_w", float(reading.power_w))
-            .field("voltage_v", float(reading.voltage_v))
-            .field("current_a", float(reading.current_a))
-            .field("energy_wh", float(reading.energy_wh))
-            .field("frequency_hz", float(reading.frequency_hz))
-            .field("power_factor", float(reading.power_factor))
-            .time(reading.timestamp, WritePrecision.NS)
+            .field("power_w", reading.power_w)
+            .field("voltage_v", reading.voltage_v)
+            .field("current_a", reading.current_a)
+            .field("energy_wh", reading.energy_wh)
+            .field("frequency_hz", reading.frequency_hz)
+            .field("power_factor", reading.power_factor)
+            .time(reading.timestamp, WritePrecision.S)
         )
+
+        return point
 
     def write_reading(
         self,
-        reading: TelemetryReading,
-        device_type: str = "unknown",
+        reading,
+        device_type: str,
     ) -> None:
-        """
-        Write one telemetry reading to InfluxDB.
-        """
+        """Write a telemetry reading to InfluxDB."""
 
         point = self.create_point(
             reading=reading,
@@ -115,20 +89,151 @@ class InfluxDBRepository:
             record=point,
         )
 
-    def health_check(self) -> bool:
+    def _build_pivot_query(
+        self,
+        start: str,
+        device_id: Optional[str] = None,
+    ) -> str:
+        """Build a Flux query that converts telemetry fields into columns."""
+
+        device_filter = ""
+
+        if device_id:
+            device_filter = (
+                f'|> filter(fn: (r) => '
+                f'r["device_id"] == "{device_id}")\n'
+            )
+
+        fields_filter = " or ".join(
+            f'r["_field"] == "{field}"'
+            for field in self.TELEMETRY_FIELDS
+        )
+
+        return (
+            f'from(bucket: "{self.bucket}")\n'
+            f'|> range(start: {start})\n'
+            f'|> filter(fn: (r) => '
+            f'r["_measurement"] == "{self.MEASUREMENT}")\n'
+            f'|> filter(fn: (r) => {fields_filter})\n'
+            f'{device_filter}'
+            f'|> pivot(\n'
+            f'    rowKey: ["_time", "site_id", "device_id", '
+            f'"device_type"],\n'
+            f'    columnKey: ["_field"],\n'
+            f'    valueColumn: "_value"\n'
+            f')\n'
+            f'|> sort(columns: ["_time"])'
+        )
+
+    @staticmethod
+    def _record_to_dict(record) -> dict:
+        """Convert an InfluxDB record into a regular Python dictionary."""
+
+        values = record.values
+
+        return {
+            "time": values.get("_time"),
+            "site_id": values.get("site_id"),
+            "device_id": values.get("device_id"),
+            "device_type": values.get("device_type"),
+            "power_w": values.get("power_w"),
+            "voltage_v": values.get("voltage_v"),
+            "current_a": values.get("current_a"),
+            "energy_wh": values.get("energy_wh"),
+            "frequency_hz": values.get("frequency_hz"),
+            "power_factor": values.get("power_factor"),
+        }
+
+    def get_latest_readings(
+        self,
+        lookback: str = "-30d",
+    ) -> list[dict]:
         """
-        Check whether the InfluxDB server is reachable.
+        Retrieve the latest telemetry reading for each device.
+
+        Args:
+            lookback: How far back to search in InfluxDB.
+
+        Returns:
+            A list containing the latest reading for each device.
         """
 
+        query = self._build_pivot_query(start=lookback)
+
+        query += (
+            '\n|> group(columns: ["device_id"])'
+            '\n|> sort(columns: ["_time"], desc: true)'
+            '\n|> limit(n: 1)'
+        )
+
+        query_api = self._client.query_api()
+
+        tables = query_api.query(
+            query=query,
+            org=self.org,
+        )
+
+        readings = []
+
+        for table in tables:
+            for record in table.records:
+                readings.append(
+                    self._record_to_dict(record)
+                )
+
+        return readings
+
+    def get_device_readings(
+        self,
+        device_id: str,
+        start: str = "-24h",
+    ) -> list[dict]:
+        """
+        Retrieve historical telemetry for a specific device.
+
+        Args:
+            device_id: Device identifier.
+            start: Flux range start value.
+
+        Returns:
+            Chronologically ordered telemetry readings.
+        """
+
+        query = self._build_pivot_query(
+            start=start,
+            device_id=device_id,
+        )
+
+        query_api = self._client.query_api()
+
+        tables = query_api.query(
+            query=query,
+            org=self.org,
+        )
+
+        readings = []
+
+        for table in tables:
+            for record in table.records:
+                readings.append(
+                    self._record_to_dict(record)
+                )
+
+        return readings
+
+    def health_check(self) -> bool:
+        """Check whether InfluxDB is available."""
+
         try:
-            return bool(self._client.ping())
+            return self._client.ping()
         except Exception:
             return False
 
     def close(self) -> None:
-        """
-        Close the write API and InfluxDB client.
-        """
+        """Close the repository's resources."""
 
-        self._write_api.close()
-        self._client.close()
+        if self._write_api:
+            self._write_api.close()
+
+        if self._client:
+            self._client.close()

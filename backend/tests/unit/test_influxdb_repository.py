@@ -37,11 +37,72 @@ def telemetry_reading() -> TelemetryReading:
 def mocked_influx_client():
     client = Mock()
     write_api = Mock()
+    query_api = Mock()
 
     client.write_api.return_value = write_api
+    client.query_api.return_value = query_api
     client.ping.return_value = True
 
     return client, write_api
+
+
+@pytest.fixture
+def repository(mocked_influx_client):
+    client, _ = mocked_influx_client
+
+    return InfluxDBRepository(
+        url="http://localhost:8086",
+        token="test-token",
+        org="energysense",
+        bucket="energy",
+        client=client,
+    )
+
+
+def create_mock_record(
+    device_id="hvac_001",
+    power_w=1500.0,
+):
+    """Create a mock InfluxDB query record."""
+
+    record = Mock()
+
+    record.values = {
+        "_time": datetime(
+            2026,
+            11,
+            30,
+            12,
+            0,
+            0,
+            tzinfo=timezone.utc,
+        ),
+        "site_id": "home_001",
+        "device_id": device_id,
+        "device_type": "hvac",
+        "power_w": power_w,
+        "voltage_v": 230.0,
+        "current_a": 6.87,
+        "energy_wh": 2.083,
+        "frequency_hz": 50.0,
+        "power_factor": 0.95,
+    }
+
+    return record
+
+
+def create_mock_table(records):
+    """Create a mock InfluxDB table."""
+
+    table = Mock()
+    table.records = records
+
+    return table
+
+
+# ---------------------------------------------------------
+# Existing tests
+# ---------------------------------------------------------
 
 
 def test_repository_initializes_with_configuration(
@@ -167,10 +228,174 @@ def test_close_closes_write_api_and_client(
 
 
 def test_repository_requires_token(monkeypatch):
-    monkeypatch.delenv("INFLUXDB_TOKEN", raising=False)
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "influxdb_token", "")
 
     with pytest.raises(
         ValueError,
-        match="INFLUXDB_TOKEN must be configured",
+        match="InfluxDB token is required",
     ):
         InfluxDBRepository()
+
+
+# ---------------------------------------------------------
+# New read repository tests
+# ---------------------------------------------------------
+
+
+def test_build_pivot_query_contains_expected_filters(repository):
+    query = repository._build_pivot_query(start="-24h")
+
+    assert 'from(bucket: "energy")' in query
+    assert 'range(start: -24h)' in query
+    assert 'r["_measurement"] == "energy_telemetry"' in query
+    assert 'r["_field"] == "power_w"' in query
+    assert 'r["_field"] == "voltage_v"' in query
+    assert 'r["_field"] == "current_a"' in query
+    assert 'r["_field"] == "energy_wh"' in query
+    assert 'r["_field"] == "frequency_hz"' in query
+    assert 'r["_field"] == "power_factor"' in query
+    assert "pivot(" in query
+
+
+def test_build_pivot_query_filters_specific_device(repository):
+    query = repository._build_pivot_query(
+        start="-24h",
+        device_id="hvac_001",
+    )
+
+    assert 'r["device_id"] == "hvac_001"' in query
+    assert 'range(start: -24h)' in query
+
+
+def test_get_latest_readings_returns_device_data(
+    repository,
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    record = create_mock_record(
+        device_id="hvac_001",
+        power_w=1500.0,
+    )
+
+    table = create_mock_table([record])
+
+    client.query_api.return_value.query.return_value = [table]
+
+    readings = repository.get_latest_readings()
+
+    assert len(readings) == 1
+
+    reading = readings[0]
+
+    assert reading["device_id"] == "hvac_001"
+    assert reading["site_id"] == "home_001"
+    assert reading["device_type"] == "hvac"
+    assert reading["power_w"] == 1500.0
+    assert reading["voltage_v"] == 230.0
+    assert reading["current_a"] == 6.87
+    assert reading["energy_wh"] == 2.083
+    assert reading["frequency_hz"] == 50.0
+    assert reading["power_factor"] == 0.95
+
+
+def test_get_latest_readings_uses_lookback_parameter(
+    repository,
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    client.query_api.return_value.query.return_value = []
+
+    repository.get_latest_readings(lookback="-7d")
+
+    query = client.query_api.return_value.query.call_args.kwargs[
+        "query"
+    ]
+
+    assert "range(start: -7d)" in query
+    assert 'group(columns: ["device_id"])' in query
+    assert '|> sort(columns: ["_time"], desc: true)' in query
+    assert "|> limit(n: 1)" in query
+
+
+def test_get_latest_readings_returns_empty_list(
+    repository,
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    client.query_api.return_value.query.return_value = []
+
+    readings = repository.get_latest_readings()
+
+    assert readings == []
+
+
+def test_get_device_readings_returns_history(
+    repository,
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    records = [
+        create_mock_record(
+            device_id="hvac_001",
+            power_w=1000.0,
+        ),
+        create_mock_record(
+            device_id="hvac_001",
+            power_w=1500.0,
+        ),
+    ]
+
+    table = create_mock_table(records)
+
+    client.query_api.return_value.query.return_value = [table]
+
+    readings = repository.get_device_readings(
+        device_id="hvac_001",
+    )
+
+    assert len(readings) == 2
+    assert readings[0]["device_id"] == "hvac_001"
+    assert readings[0]["power_w"] == 1000.0
+    assert readings[1]["power_w"] == 1500.0
+
+
+def test_get_device_readings_filters_device_and_time_range(
+    repository,
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    client.query_api.return_value.query.return_value = []
+
+    repository.get_device_readings(
+        device_id="fridge_001",
+        start="-7d",
+    )
+
+    query = client.query_api.return_value.query.call_args.kwargs[
+        "query"
+    ]
+
+    assert 'r["device_id"] == "fridge_001"' in query
+    assert "range(start: -7d)" in query
+
+
+def test_get_device_readings_returns_empty_list(
+    repository,
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    client.query_api.return_value.query.return_value = []
+
+    readings = repository.get_device_readings(
+        device_id="unknown_device",
+    )
+
+    assert readings == []
