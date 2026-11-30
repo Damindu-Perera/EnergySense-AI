@@ -130,7 +130,7 @@ function formatPower(powerW: number | null) {
 // DEVICE STATUS HELPERS
 // ─────────────────────────────────────────────
 
-function formatOperatingMode(mode: string) {
+function formatOperatingMode(mode: string | null | undefined) {
   const modes: Record<string, string> = {
     HVAC_ACTIVE: 'HVAC Active',
     HVAC_IDLE: 'HVAC Idle',
@@ -148,14 +148,19 @@ function formatOperatingMode(mode: string) {
     UNKNOWN: 'Status Unknown',
   }
 
-  return modes[mode] ?? mode
+  const normalizedMode = (mode ?? 'UNKNOWN').toUpperCase()
+  return modes[normalizedMode] ?? normalizedMode
 }
 
-function isDeviceActive(state: string) {
-  return ['RUNNING', 'ON'].includes(state.toUpperCase())
+function normalizeDeviceState(state: string | null | undefined) {
+  return (state ?? 'UNKNOWN').toUpperCase()
 }
 
-function formatDeviceState(state: string) {
+function isDeviceActive(state: string | null | undefined) {
+  return ['RUNNING', 'ON'].includes(normalizeDeviceState(state))
+}
+
+function formatDeviceState(state: string | null | undefined) {
   const states: Record<string, string> = {
     RUNNING: 'Running',
     ON: 'On',
@@ -164,7 +169,8 @@ function formatDeviceState(state: string) {
     UNKNOWN: 'Unknown',
   }
 
-  return states[state.toUpperCase()] ?? state
+  const normalizedState = normalizeDeviceState(state)
+  return states[normalizedState] ?? normalizedState
 }
 
 // ─────────────────────────────────────────────
@@ -508,13 +514,13 @@ function Dashboard() {
 
               const statusColor = isActive
                 ? 'text-green-400'
-                : device.state.toUpperCase() === 'UNKNOWN'
+                : normalizeDeviceState(device.state) === 'UNKNOWN'
                   ? 'text-yellow-400'
                   : 'text-slate-400'
 
               const statusDot = isActive
                 ? 'bg-green-400'
-                : device.state.toUpperCase() === 'UNKNOWN'
+                : normalizeDeviceState(device.state) === 'UNKNOWN'
                   ? 'bg-yellow-400'
                   : 'bg-slate-500'
 
