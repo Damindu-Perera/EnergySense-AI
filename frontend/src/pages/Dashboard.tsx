@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import {
   Activity,
@@ -20,8 +21,10 @@ import {
   YAxis,
 } from 'recharts'
 
+import { getCurrentEnergy } from '../services/api/energy'
+
 // ─────────────────────────────────────────────
-// MOCK CHART DATA
+// MOCK CHART DATA (for future analytics API)
 // ─────────────────────────────────────────────
 
 const hourlyData = [
@@ -57,37 +60,6 @@ const monthlyData = [
 ]
 
 // ─────────────────────────────────────────────
-// MOCK DEVICE DATA
-// ─────────────────────────────────────────────
-
-const devices = [
-  {
-    name: 'HVAC System',
-    location: 'Living Room',
-    power: '1.24 kW',
-    status: 'Online',
-  },
-  {
-    name: 'Water Heater',
-    location: 'Utility Room',
-    power: '0.85 kW',
-    status: 'Online',
-  },
-  {
-    name: 'Refrigerator',
-    location: 'Kitchen',
-    power: '0.16 kW',
-    status: 'Online',
-  },
-  {
-    name: 'Lighting',
-    location: 'Main Floor',
-    power: '0.42 kW',
-    status: 'Online',
-  },
-]
-
-// ─────────────────────────────────────────────
 // MOCK ALERT DATA
 // ─────────────────────────────────────────────
 
@@ -113,55 +85,45 @@ const alerts = [
 ]
 
 // ─────────────────────────────────────────────
-// MOCK KPI DATA
+// DEVICE DISPLAY HELPERS
 // ─────────────────────────────────────────────
 
-const metrics = [
-  {
-    title: 'Current Power',
-    value: '3.42',
-    unit: 'kW',
-    change: '+8.2%',
-    description: 'vs. previous hour',
-    positive: false,
-    icon: Zap,
-    iconColor: 'text-green-400',
-    iconBg: 'bg-green-500/10',
-  },
-  {
-    title: 'Energy Today',
-    value: '24.8',
-    unit: 'kWh',
-    change: '-12.5%',
-    description: 'vs. yesterday',
-    positive: true,
-    icon: BatteryCharging,
-    iconColor: 'text-blue-400',
-    iconBg: 'bg-blue-500/10',
-  },
-  {
-    title: 'Monthly Cost',
-    value: '€86.40',
-    unit: '',
-    change: '-6.3%',
-    description: 'vs. last month',
-    positive: true,
-    icon: Activity,
-    iconColor: 'text-purple-400',
-    iconBg: 'bg-purple-500/10',
-  },
-  {
-    title: 'Efficiency Score',
-    value: '87',
-    unit: '/100',
-    change: '+4.1%',
-    description: 'vs. last week',
-    positive: true,
-    icon: Gauge,
-    iconColor: 'text-orange-400',
-    iconBg: 'bg-orange-500/10',
-  },
-]
+function formatDeviceName(deviceType: string | null, deviceId: string) {
+  if (!deviceType) {
+    return deviceId
+  }
+
+  return deviceType
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+function formatDeviceLocation(deviceType: string | null) {
+  const locations: Record<string, string> = {
+    hvac: 'Living Area',
+    heater: 'Utility Room',
+    fridge: 'Kitchen',
+    refrigerator: 'Kitchen',
+    light: 'Main Floor',
+    lighting: 'Main Floor',
+    washer: 'Laundry Area',
+  }
+
+  return locations[deviceType?.toLowerCase() ?? ''] ?? 'Unknown Location'
+}
+
+function formatPower(powerW: number | null) {
+  if (powerW === null) {
+    return 'N/A'
+  }
+
+  if (powerW >= 1000) {
+    return `${(powerW / 1000).toFixed(2)} kW`
+  }
+
+  return `${powerW.toFixed(2)} W`
+}
 
 // ─────────────────────────────────────────────
 // DASHBOARD
@@ -169,6 +131,17 @@ const metrics = [
 
 function Dashboard() {
   const [timeRange, setTimeRange] = useState<'24H' | '7D' | '30D'>('24H')
+
+  const {
+    data: energyData,
+    isLoading,
+    isError,
+    error,
+    isFetching,
+  } = useQuery({
+    queryKey: ['current-energy'],
+    queryFn: getCurrentEnergy,
+  })
 
   const chartData =
     timeRange === '24H'
@@ -185,6 +158,63 @@ function Dashboard() {
       : timeRange === '7D'
         ? 'Daily energy consumption this week'
         : 'Weekly energy consumption this month'
+
+  // ─────────────────────────────────────────────
+  // LIVE KPI DATA
+  // ─────────────────────────────────────────────
+
+  const currentPowerKw = energyData
+    ? (energyData.total_power_w / 1000).toFixed(2)
+    : '0.00'
+
+  const metrics = [
+    {
+      title: 'Current Power',
+      value: currentPowerKw,
+      unit: 'kW',
+      change: isFetching ? 'Updating' : 'Live',
+      description: 'real-time consumption',
+      positive: true,
+      icon: Zap,
+      iconColor: 'text-green-400',
+      iconBg: 'bg-green-500/10',
+    },
+    {
+      title: 'Energy Today',
+      value: '24.8',
+      unit: 'kWh',
+      change: '-12.5%',
+      description: 'vs. yesterday',
+      positive: true,
+      icon: BatteryCharging,
+      iconColor: 'text-blue-400',
+      iconBg: 'bg-blue-500/10',
+    },
+    {
+      title: 'Monthly Cost',
+      value: '€86.40',
+      unit: '',
+      change: '-6.3%',
+      description: 'vs. last month',
+      positive: true,
+      icon: Activity,
+      iconColor: 'text-purple-400',
+      iconBg: 'bg-purple-500/10',
+    },
+    {
+      title: 'Efficiency Score',
+      value: '87',
+      unit: '/100',
+      change: '+4.1%',
+      description: 'vs. last week',
+      positive: true,
+      icon: Gauge,
+      iconColor: 'text-orange-400',
+      iconBg: 'bg-orange-500/10',
+    },
+  ]
+
+  const devices = energyData?.devices ?? []
 
   // ─────────────────────────────────────────────
   // RENDER
@@ -205,13 +235,35 @@ function Dashboard() {
         </div>
 
         <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-green-400" />
+          <span
+            className={`h-2 w-2 animate-pulse rounded-full ${
+              isError ? 'bg-red-400' : 'bg-green-400'
+            }`}
+          />
 
           <span className="text-sm text-slate-300">
-            Live data simulation
+            {isError ? 'Backend connection error' : 'Live energy data'}
           </span>
         </div>
       </div>
+
+      {/* API Loading / Error State */}
+      {isLoading && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm text-slate-400">
+          Loading real-time energy data...
+        </div>
+      )}
+
+      {isError && (
+        <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-400">
+          <p className="font-medium">Unable to load energy data</p>
+          <p className="mt-1">
+            {error instanceof Error
+              ? error.message
+              : 'Please check that the backend API is running.'}
+          </p>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -226,9 +278,7 @@ function Dashboard() {
             >
               <div className="flex items-start justify-between">
                 <div>
-                  <p className="text-sm text-slate-400">
-                    {metric.title}
-                  </p>
+                  <p className="text-sm text-slate-400">{metric.title}</p>
 
                   <div className="mt-3 flex items-baseline gap-1">
                     <span className="text-2xl font-bold text-white">
@@ -323,17 +373,9 @@ function Dashboard() {
                   x2="0"
                   y2="1"
                 >
-                  <stop
-                    offset="0%"
-                    stopColor="#4ade80"
-                    stopOpacity={0.3}
-                  />
+                  <stop offset="0%" stopColor="#4ade80" stopOpacity={0.3} />
 
-                  <stop
-                    offset="95%"
-                    stopColor="#4ade80"
-                    stopOpacity={0}
-                  />
+                  <stop offset="95%" stopColor="#4ade80" stopOpacity={0} />
                 </linearGradient>
               </defs>
 
@@ -395,12 +437,12 @@ function Dashboard() {
         <div className="rounded-xl border border-slate-800 bg-slate-900">
           <div className="flex items-center justify-between border-b border-slate-800 p-5">
             <div>
-              <h2 className="font-semibold text-white">
-                Device Monitoring
-              </h2>
+              <h2 className="font-semibold text-white">Device Monitoring</h2>
 
               <p className="mt-1 text-sm text-slate-400">
-                Connected energy devices
+                {energyData
+                  ? `${energyData.device_count} connected devices · ${energyData.active_device_count} active`
+                  : 'Connected energy devices'}
               </p>
             </div>
 
@@ -408,51 +450,77 @@ function Dashboard() {
           </div>
 
           <div className="divide-y divide-slate-800">
-            {devices.map((device) => (
-              <div
-                key={device.name}
-                className="flex items-center justify-between gap-4 p-4"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="rounded-lg bg-slate-800 p-2">
-                    <Cpu className="h-4 w-4 text-slate-400" />
-                  </div>
-
-                  <div>
-                    <p className="text-sm font-medium text-white">
-                      {device.name}
-                    </p>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      {device.location}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <p className="text-sm font-medium text-white">
-                    {device.power}
-                  </p>
-
-                  <div className="mt-1 flex items-center justify-end gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-green-400" />
-
-                    <span className="text-xs text-green-400">
-                      {device.status}
-                    </span>
-                  </div>
-                </div>
+            {isLoading && (
+              <div className="p-4 text-sm text-slate-400">
+                Loading devices...
               </div>
-            ))}
+            )}
+
+            {!isLoading && devices.length === 0 && (
+              <div className="p-4 text-sm text-slate-400">
+                No devices found.
+              </div>
+            )}
+
+            {devices.map((device) => {
+              const isActive = (device.power_w ?? 0) > 1
+
+              return (
+                <div
+                  key={device.device_id}
+                  className="flex items-center justify-between gap-4 p-4"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="rounded-lg bg-slate-800 p-2">
+                      <Cpu className="h-4 w-4 text-slate-400" />
+                    </div>
+
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        {formatDeviceName(
+                          device.device_type,
+                          device.device_id,
+                        )}
+                      </p>
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        {device.device_id} ·{' '}
+                        {formatDeviceLocation(device.device_type)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <p className="text-sm font-medium text-white">
+                      {formatPower(device.power_w)}
+                    </p>
+
+                    <div className="mt-1 flex items-center justify-end gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isActive ? 'bg-green-400' : 'bg-slate-500'
+                        }`}
+                      />
+
+                      <span
+                        className={`text-xs ${
+                          isActive ? 'text-green-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {isActive ? 'Active' : 'Standby'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
 
         {/* Recent Alerts */}
         <div className="rounded-xl border border-slate-800 bg-slate-900">
           <div className="border-b border-slate-800 p-5">
-            <h2 className="font-semibold text-white">
-              Recent Alerts
-            </h2>
+            <h2 className="font-semibold text-white">Recent Alerts</h2>
 
             <p className="mt-1 text-sm text-slate-400">
               System notifications and insights
@@ -501,9 +569,7 @@ function Dashboard() {
           </div>
 
           <div>
-            <h2 className="font-semibold text-green-400">
-              AI Energy Insight
-            </h2>
+            <h2 className="font-semibold text-green-400">AI Energy Insight</h2>
 
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
               Based on your current consumption patterns, shifting high-energy
@@ -528,9 +594,7 @@ function Dashboard() {
                   Estimated efficiency improvement
                 </p>
 
-                <p className="mt-1 text-lg font-bold text-white">
-                  8–12%
-                </p>
+                <p className="mt-1 text-lg font-bold text-white">8–12%</p>
               </div>
             </div>
           </div>
