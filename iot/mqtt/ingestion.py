@@ -10,22 +10,39 @@ from paho.mqtt.enums import CallbackAPIVersion, MQTTProtocolVersion
 from iot.mqtt.config import MQTTConfig
 from iot.mqtt.validator import validate_telemetry_message
 
+from backend.app.repositories.influxdb_repository import (
+    InfluxDBRepository,
+)
+
 
 logger = logging.getLogger(__name__)
 
 
 class MQTTIngestionService:
-    """Receive, validate, and process MQTT telemetry messages."""
+    """Receive, validate, and store MQTT telemetry messages."""
 
-    def __init__(self, config: Optional[MQTTConfig] = None) -> None:
+    def __init__(
+        self,
+        config: Optional[MQTTConfig] = None,
+        repository: Optional[InfluxDBRepository] = None,
+    ) -> None:
         self.config = config or MQTTConfig()
+
+        # Database repository is optional.
+        # This keeps the service usable without database integration.
+        self.repository = repository
 
         self._connected = False
         self._connection_event = threading.Event()
 
+        # MQTT statistics
         self.received_messages = 0
         self.valid_messages = 0
         self.invalid_messages = 0
+
+        # Database storage statistics
+        self.stored_messages = 0
+        self.storage_failed_messages = 0
 
         self.client = mqtt.Client(
             callback_api_version=CallbackAPIVersion.VERSION2,
@@ -40,6 +57,11 @@ class MQTTIngestionService:
     def is_connected(self) -> bool:
         """Return whether the ingestion service is connected."""
         return self._connected
+
+    @property
+    def storage_enabled(self) -> bool:
+        """Return whether database storage is configured."""
+        return self.repository is not None
 
     def _on_connect(
         self,
@@ -101,9 +123,15 @@ class MQTTIngestionService:
         self.received_messages += 1
 
         topic = message.topic
-        payload_text = message.payload.decode("utf-8", errors="replace")
+        payload_text = message.payload.decode(
+            "utf-8",
+            errors="replace",
+        )
 
-        logger.info("Received telemetry message: %s", topic)
+        logger.info(
+            "Received telemetry message: %s",
+            topic,
+        )
 
         try:
             reading = validate_telemetry_message(
@@ -135,21 +163,43 @@ class MQTTIngestionService:
             )
 
     def process_reading(self, reading) -> None:
-        """Process validated telemetry.
+        """Store validated telemetry in InfluxDB when configured."""
 
-        This method will later store readings in InfluxDB.
-        """
+        if self.repository is None:
+            logger.debug(
+                "Database storage disabled. Reading validated: %s",
+                reading.device_id,
+            )
+            return
 
-        logger.debug(
-            "Validated reading ready for storage: %s",
-            reading.device_id,
-        )
+        try:
+            self.repository.write_reading(
+                reading=reading,
+            )
+
+            self.stored_messages += 1
+
+            logger.info(
+                "TELEMETRY STORED | Device: %s | Power: %.2f W",
+                reading.device_id,
+                reading.power_w,
+            )
+
+        except Exception:
+            self.storage_failed_messages += 1
+
+            logger.exception(
+                "DATABASE STORAGE FAILED | Device: %s",
+                reading.device_id,
+            )
 
     def connect(self, timeout: float = 10.0) -> bool:
         """Connect to MQTT and wait for connection confirmation."""
 
         if self._connected:
-            logger.info("Ingestion service is already connected")
+            logger.info(
+                "Ingestion service is already connected"
+            )
             return True
 
         self._connection_event.clear()
@@ -163,29 +213,39 @@ class MQTTIngestionService:
 
             self.client.loop_start()
 
-            connected = self._connection_event.wait(timeout=timeout)
+            connected = self._connection_event.wait(
+                timeout=timeout
+            )
 
             if not connected:
-                logger.error("MQTT ingestion connection timed out")
+                logger.error(
+                    "MQTT ingestion connection timed out"
+                )
                 self.client.loop_stop()
                 return False
 
             return self._connected
 
         except Exception:
-            logger.exception("Failed to connect MQTT ingestion service")
+            logger.exception(
+                "Failed to connect MQTT ingestion service"
+            )
             return False
 
     def run(self) -> None:
         """Keep the MQTT ingestion service running."""
 
-        logger.info("Starting MQTT ingestion service")
+        logger.info(
+            "Starting MQTT ingestion service"
+        )
 
         try:
             self.client.loop_forever()
 
         except KeyboardInterrupt:
-            logger.info("Shutdown requested")
+            logger.info(
+                "Shutdown requested"
+            )
 
         finally:
             self.disconnect()
@@ -200,11 +260,16 @@ class MQTTIngestionService:
         self._connected = False
         self._connection_event.clear()
 
-        logger.info("MQTT ingestion service disconnected")
+        logger.info(
+            "MQTT ingestion service disconnected"
+        )
 
         logger.info(
-            "Statistics | Received: %d | Valid: %d | Invalid: %d",
+            "Statistics | Received: %d | Valid: %d | Invalid: %d | "
+            "Stored: %d | Storage failures: %d",
             self.received_messages,
             self.valid_messages,
             self.invalid_messages,
+            self.stored_messages,
+            self.storage_failed_messages,
         )

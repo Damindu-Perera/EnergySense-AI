@@ -7,6 +7,7 @@ import pytest
 
 from iot.mqtt.config import MQTTConfig
 from iot.mqtt.ingestion import MQTTIngestionService
+from iot.mqtt.validator import validate_telemetry_message
 
 
 VALID_TOPIC = "energysense/home_001/hvac_001/telemetry"
@@ -33,6 +34,15 @@ def create_message(topic, payload):
     return message
 
 
+def create_reading():
+    """Create a valid telemetry reading for testing."""
+    return validate_telemetry_message(
+        topic=VALID_TOPIC,
+        payload_text=json.dumps(VALID_PAYLOAD),
+        config=MQTTConfig(),
+    )
+
+
 def test_ingestion_service_initialization():
     service = MQTTIngestionService()
 
@@ -40,6 +50,9 @@ def test_ingestion_service_initialization():
     assert service.received_messages == 0
     assert service.valid_messages == 0
     assert service.invalid_messages == 0
+    assert service.stored_messages == 0
+    assert service.storage_failed_messages == 0
+    assert service.storage_enabled is False
 
 
 def test_ingestion_service_accepts_custom_config():
@@ -52,6 +65,17 @@ def test_ingestion_service_accepts_custom_config():
 
     assert service.config.broker_host == "192.168.1.10"
     assert service.config.broker_port == 1884
+
+
+def test_ingestion_service_accepts_repository():
+    repository = MagicMock()
+
+    service = MQTTIngestionService(
+        repository=repository,
+    )
+
+    assert service.repository is repository
+    assert service.storage_enabled is True
 
 
 def test_on_connect_subscribes_to_telemetry():
@@ -68,6 +92,7 @@ def test_on_connect_subscribes_to_telemetry():
     )
 
     assert service.is_connected is True
+
     mock_client.subscribe.assert_called_once_with(
         "energysense/+/+/telemetry",
         qos=1,
@@ -112,6 +137,83 @@ def test_valid_message_is_processed():
     assert service.invalid_messages == 0
 
     service.process_reading.assert_called_once()
+
+
+def test_valid_message_is_stored_in_repository():
+    repository = MagicMock()
+
+    service = MQTTIngestionService(
+        repository=repository,
+    )
+
+    message = create_message(
+        VALID_TOPIC,
+        VALID_PAYLOAD,
+    )
+
+    service._on_message(
+        service.client,
+        None,
+        message,
+    )
+
+    repository.write_reading.assert_called_once()
+
+    stored_reading = (
+        repository.write_reading.call_args.kwargs["reading"]
+    )
+
+    assert stored_reading.device_id == "hvac_001"
+    assert stored_reading.power_w == 1500.0
+
+    assert service.received_messages == 1
+    assert service.valid_messages == 1
+    assert service.invalid_messages == 0
+    assert service.stored_messages == 1
+    assert service.storage_failed_messages == 0
+
+
+def test_database_storage_failure_is_counted():
+    repository = MagicMock()
+
+    repository.write_reading.side_effect = RuntimeError(
+        "Database unavailable"
+    )
+
+    service = MQTTIngestionService(
+        repository=repository,
+    )
+
+    message = create_message(
+        VALID_TOPIC,
+        VALID_PAYLOAD,
+    )
+
+    # The database failure must not crash MQTT message processing.
+    service._on_message(
+        service.client,
+        None,
+        message,
+    )
+
+    assert service.received_messages == 1
+    assert service.valid_messages == 1
+    assert service.invalid_messages == 0
+
+    assert service.stored_messages == 0
+    assert service.storage_failed_messages == 1
+
+
+def test_storage_disabled_when_repository_is_missing():
+    service = MQTTIngestionService()
+
+    reading = create_reading()
+
+    service.process_reading(reading)
+
+    assert service.storage_enabled is False
+    assert service.stored_messages == 0
+    assert service.storage_failed_messages == 0
 
 
 def test_invalid_message_is_counted():
