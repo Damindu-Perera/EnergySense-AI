@@ -10,12 +10,21 @@ from paho.mqtt.enums import CallbackAPIVersion, MQTTProtocolVersion
 from iot.mqtt.config import MQTTConfig
 from iot.mqtt.validator import validate_telemetry_message
 
+from iot.simulator.config import DEVICE_CONFIGS
+
 from backend.app.repositories.influxdb_repository import (
     InfluxDBRepository,
 )
 
 
 logger = logging.getLogger(__name__)
+
+
+# Map device IDs to their configured device types.
+DEVICE_TYPE_MAP = {
+    device.device_id: device.device_type
+    for device in DEVICE_CONFIGS
+}
 
 
 class MQTTIngestionService:
@@ -27,9 +36,6 @@ class MQTTIngestionService:
         repository: Optional[InfluxDBRepository] = None,
     ) -> None:
         self.config = config or MQTTConfig()
-
-        # Database repository is optional.
-        # This keeps the service usable without database integration.
         self.repository = repository
 
         self._connected = False
@@ -40,7 +46,7 @@ class MQTTIngestionService:
         self.valid_messages = 0
         self.invalid_messages = 0
 
-        # Database storage statistics
+        # Database statistics
         self.stored_messages = 0
         self.storage_failed_messages = 0
 
@@ -123,6 +129,7 @@ class MQTTIngestionService:
         self.received_messages += 1
 
         topic = message.topic
+
         payload_text = message.payload.decode(
             "utf-8",
             errors="replace",
@@ -144,11 +151,14 @@ class MQTTIngestionService:
 
             logger.info(
                 "VALID TELEMETRY | Device: %s | Power: %.2f W | "
-                "Voltage: %.2f V | Energy: %.4f Wh",
+                "Voltage: %.2f V | Energy: %.4f Wh | "
+                "State: %s | Mode: %s",
                 reading.device_id,
                 reading.power_w,
                 reading.voltage_v,
                 reading.energy_wh,
+                reading.state,
+                reading.operating_mode,
             )
 
             self.process_reading(reading)
@@ -172,25 +182,36 @@ class MQTTIngestionService:
             )
             return
 
+        device_type = DEVICE_TYPE_MAP.get(
+            reading.device_id,
+            "unknown",
+        )
+
         try:
             self.repository.write_reading(
                 reading=reading,
+                device_type=device_type,
             )
 
             self.stored_messages += 1
 
             logger.info(
-                "TELEMETRY STORED | Device: %s | Power: %.2f W",
+                "TELEMETRY STORED | Device: %s | Type: %s | "
+                "Power: %.2f W | State: %s | Mode: %s",
                 reading.device_id,
+                device_type,
                 reading.power_w,
+                reading.state,
+                reading.operating_mode,
             )
 
         except Exception:
             self.storage_failed_messages += 1
 
             logger.exception(
-                "DATABASE STORAGE FAILED | Device: %s",
+                "DATABASE STORAGE FAILED | Device: %s | Type: %s",
                 reading.device_id,
+                device_type,
             )
 
     def connect(self, timeout: float = 10.0) -> bool:

@@ -18,6 +18,8 @@ class InfluxDBRepository:
         "energy_wh",
         "frequency_hz",
         "power_factor",
+        "state",
+        "operating_mode",
     )
 
     def __init__(
@@ -27,6 +29,7 @@ class InfluxDBRepository:
         org: Optional[str] = None,
         bucket: Optional[str] = None,
         client=None,
+        site_id: Optional[str] = None,
     ):
         """Initialize the InfluxDB repository."""
 
@@ -34,6 +37,9 @@ class InfluxDBRepository:
         self.token = token or settings.influxdb_token
         self.org = org or settings.influxdb_org
         self.bucket = bucket or settings.influxdb_bucket
+
+        # Use the configured site ID unless a custom one is provided.
+        self.site_id = site_id or settings.site_id
 
         if not self.token:
             raise ValueError("InfluxDB token is required.")
@@ -66,6 +72,8 @@ class InfluxDBRepository:
             .field("energy_wh", reading.energy_wh)
             .field("frequency_hz", reading.frequency_hz)
             .field("power_factor", reading.power_factor)
+            .field("state", reading.state)
+            .field("operating_mode", reading.operating_mode)
             .time(reading.timestamp, WritePrecision.S)
         )
 
@@ -96,6 +104,11 @@ class InfluxDBRepository:
     ) -> str:
         """Build a Flux query that converts telemetry fields into columns."""
 
+        site_filter = (
+            f'|> filter(fn: (r) => '
+            f'r["site_id"] == "{self.site_id}")\n'
+        )
+
         device_filter = ""
 
         if device_id:
@@ -114,6 +127,7 @@ class InfluxDBRepository:
             f'|> range(start: {start})\n'
             f'|> filter(fn: (r) => '
             f'r["_measurement"] == "{self.MEASUREMENT}")\n'
+            f'{site_filter}'
             f'|> filter(fn: (r) => {fields_filter})\n'
             f'{device_filter}'
             f'|> pivot(\n'
@@ -142,6 +156,11 @@ class InfluxDBRepository:
             "energy_wh": values.get("energy_wh"),
             "frequency_hz": values.get("frequency_hz"),
             "power_factor": values.get("power_factor"),
+            "state": values.get("state", "UNKNOWN"),
+            "operating_mode": values.get(
+                "operating_mode",
+                "UNKNOWN",
+            ),
         }
 
     def get_latest_readings(
@@ -226,6 +245,7 @@ class InfluxDBRepository:
 
         try:
             return self._client.ping()
+
         except Exception:
             return False
 

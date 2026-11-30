@@ -1,3 +1,4 @@
+
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -7,6 +8,11 @@ from backend.app.repositories.influxdb_repository import (
     InfluxDBRepository,
 )
 from iot.simulator.models import TelemetryReading
+
+
+# ---------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------
 
 
 @pytest.fixture
@@ -30,6 +36,8 @@ def telemetry_reading() -> TelemetryReading:
         energy_wh=2.083,
         frequency_hz=50.0,
         power_factor=0.95,
+        state="RUNNING",
+        operating_mode="HVAC_ACTIVE",
     )
 
 
@@ -56,12 +64,17 @@ def repository(mocked_influx_client):
         org="energysense",
         bucket="energy",
         client=client,
+        site_id="home_001",
     )
 
 
 def create_mock_record(
     device_id="hvac_001",
     power_w=1500.0,
+    site_id="home_001",
+    device_type="hvac",
+    state="RUNNING",
+    operating_mode="HVAC_ACTIVE",
 ):
     """Create a mock InfluxDB query record."""
 
@@ -77,15 +90,17 @@ def create_mock_record(
             0,
             tzinfo=timezone.utc,
         ),
-        "site_id": "home_001",
+        "site_id": site_id,
         "device_id": device_id,
-        "device_type": "hvac",
+        "device_type": device_type,
         "power_w": power_w,
         "voltage_v": 230.0,
         "current_a": 6.87,
         "energy_wh": 2.083,
         "frequency_hz": 50.0,
         "power_factor": 0.95,
+        "state": state,
+        "operating_mode": operating_mode,
     }
 
     return record
@@ -101,7 +116,7 @@ def create_mock_table(records):
 
 
 # ---------------------------------------------------------
-# Existing tests
+# Repository initialization tests
 # ---------------------------------------------------------
 
 
@@ -116,13 +131,54 @@ def test_repository_initializes_with_configuration(
         org="energysense",
         bucket="energy",
         client=client,
+        site_id="home_001",
     )
 
     assert repository.url == "http://localhost:8086"
     assert repository.org == "energysense"
     assert repository.bucket == "energy"
+    assert repository.site_id == "home_001"
 
     client.write_api.assert_called_once()
+
+
+def test_repository_uses_configured_site_id(
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    repository = InfluxDBRepository(
+        token="test-token",
+        client=client,
+        site_id="home_001",
+    )
+
+    assert repository.site_id == "home_001"
+
+
+def test_repository_supports_custom_site_id(
+    mocked_influx_client,
+):
+    client, _ = mocked_influx_client
+
+    repository = InfluxDBRepository(
+        token="test-token",
+        client=client,
+        site_id="office_001",
+    )
+
+    assert repository.site_id == "office_001"
+
+    query = repository._build_pivot_query(
+        start="-24h",
+    )
+
+    assert 'r["site_id"] == "office_001"' in query
+
+
+# ---------------------------------------------------------
+# Point creation tests
+# ---------------------------------------------------------
 
 
 def test_create_point_contains_expected_measurement_and_data(
@@ -134,6 +190,7 @@ def test_create_point_contains_expected_measurement_and_data(
     repository = InfluxDBRepository(
         token="test-token",
         client=client,
+        site_id="home_001",
     )
 
     point = repository.create_point(
@@ -143,17 +200,28 @@ def test_create_point_contains_expected_measurement_and_data(
 
     line_protocol = point.to_line_protocol()
 
+    # Measurement and tags
     assert "energy_telemetry" in line_protocol
     assert "site_id=home_001" in line_protocol
     assert "device_id=hvac_001" in line_protocol
     assert "device_type=hvac" in line_protocol
 
+    # Electrical telemetry
     assert "power_w=1500" in line_protocol
     assert "voltage_v=230" in line_protocol
     assert "current_a=6.87" in line_protocol
     assert "energy_wh=2.083" in line_protocol
     assert "frequency_hz=50" in line_protocol
     assert "power_factor=0.95" in line_protocol
+
+    # Device metadata
+    assert 'state="RUNNING"' in line_protocol
+    assert 'operating_mode="HVAC_ACTIVE"' in line_protocol
+
+
+# ---------------------------------------------------------
+# Write tests
+# ---------------------------------------------------------
 
 
 def test_write_reading_calls_influxdb_write_api(
@@ -167,6 +235,7 @@ def test_write_reading_calls_influxdb_write_api(
         org="energysense",
         bucket="energy",
         client=client,
+        site_id="home_001",
     )
 
     repository.write_reading(
@@ -183,10 +252,16 @@ def test_write_reading_calls_influxdb_write_api(
     assert call_kwargs["record"] is not None
 
 
+# ---------------------------------------------------------
+# Health check tests
+# ---------------------------------------------------------
+
+
 def test_health_check_returns_true_when_database_is_available(
     mocked_influx_client,
 ):
     client, _ = mocked_influx_client
+
     client.ping.return_value = True
 
     repository = InfluxDBRepository(
@@ -201,7 +276,10 @@ def test_health_check_returns_false_when_database_is_unavailable(
     mocked_influx_client,
 ):
     client, _ = mocked_influx_client
-    client.ping.side_effect = Exception("Connection failed")
+
+    client.ping.side_effect = Exception(
+        "Connection failed"
+    )
 
     repository = InfluxDBRepository(
         token="test-token",
@@ -209,6 +287,11 @@ def test_health_check_returns_false_when_database_is_unavailable(
     )
 
     assert repository.health_check() is False
+
+
+# ---------------------------------------------------------
+# Cleanup tests
+# ---------------------------------------------------------
 
 
 def test_close_closes_write_api_and_client(
@@ -227,10 +310,19 @@ def test_close_closes_write_api_and_client(
     client.close.assert_called_once()
 
 
+# ---------------------------------------------------------
+# Configuration validation tests
+# ---------------------------------------------------------
+
+
 def test_repository_requires_token(monkeypatch):
     from backend.app.core.config import settings
 
-    monkeypatch.setattr(settings, "influxdb_token", "")
+    monkeypatch.setattr(
+        settings,
+        "influxdb_token",
+        "",
+    )
 
     with pytest.raises(
         ValueError,
@@ -240,33 +332,70 @@ def test_repository_requires_token(monkeypatch):
 
 
 # ---------------------------------------------------------
-# New read repository tests
+# Flux query builder tests
 # ---------------------------------------------------------
 
 
-def test_build_pivot_query_contains_expected_filters(repository):
-    query = repository._build_pivot_query(start="-24h")
+def test_build_pivot_query_contains_expected_filters(
+    repository,
+):
+    query = repository._build_pivot_query(
+        start="-24h",
+    )
 
     assert 'from(bucket: "energy")' in query
-    assert 'range(start: -24h)' in query
-    assert 'r["_measurement"] == "energy_telemetry"' in query
+    assert "range(start: -24h)" in query
+
+    # Measurement filter
+    assert (
+        'r["_measurement"] == "energy_telemetry"'
+        in query
+    )
+
+    # Site filter
+    assert 'r["site_id"] == "home_001"' in query
+
+    # Telemetry fields
     assert 'r["_field"] == "power_w"' in query
     assert 'r["_field"] == "voltage_v"' in query
     assert 'r["_field"] == "current_a"' in query
     assert 'r["_field"] == "energy_wh"' in query
     assert 'r["_field"] == "frequency_hz"' in query
     assert 'r["_field"] == "power_factor"' in query
+
+    # Device metadata fields
+    assert 'r["_field"] == "state"' in query
+    assert 'r["_field"] == "operating_mode"' in query
+
     assert "pivot(" in query
 
 
-def test_build_pivot_query_filters_specific_device(repository):
+def test_build_pivot_query_filters_configured_site(
+    repository,
+):
+    query = repository._build_pivot_query(
+        start="-24h",
+    )
+
+    assert 'r["site_id"] == "home_001"' in query
+
+
+def test_build_pivot_query_filters_specific_device(
+    repository,
+):
     query = repository._build_pivot_query(
         start="-24h",
         device_id="hvac_001",
     )
 
     assert 'r["device_id"] == "hvac_001"' in query
-    assert 'range(start: -24h)' in query
+    assert 'r["site_id"] == "home_001"' in query
+    assert "range(start: -24h)" in query
+
+
+# ---------------------------------------------------------
+# Latest reading tests
+# ---------------------------------------------------------
 
 
 def test_get_latest_readings_returns_device_data(
@@ -282,7 +411,9 @@ def test_get_latest_readings_returns_device_data(
 
     table = create_mock_table([record])
 
-    client.query_api.return_value.query.return_value = [table]
+    client.query_api.return_value.query.return_value = [
+        table
+    ]
 
     readings = repository.get_latest_readings()
 
@@ -293,12 +424,18 @@ def test_get_latest_readings_returns_device_data(
     assert reading["device_id"] == "hvac_001"
     assert reading["site_id"] == "home_001"
     assert reading["device_type"] == "hvac"
+
+    # Electrical telemetry
     assert reading["power_w"] == 1500.0
     assert reading["voltage_v"] == 230.0
     assert reading["current_a"] == 6.87
     assert reading["energy_wh"] == 2.083
     assert reading["frequency_hz"] == 50.0
     assert reading["power_factor"] == 0.95
+
+    # Device metadata
+    assert reading["state"] == "RUNNING"
+    assert reading["operating_mode"] == "HVAC_ACTIVE"
 
 
 def test_get_latest_readings_uses_lookback_parameter(
@@ -309,13 +446,16 @@ def test_get_latest_readings_uses_lookback_parameter(
 
     client.query_api.return_value.query.return_value = []
 
-    repository.get_latest_readings(lookback="-7d")
+    repository.get_latest_readings(
+        lookback="-7d",
+    )
 
     query = client.query_api.return_value.query.call_args.kwargs[
         "query"
     ]
 
     assert "range(start: -7d)" in query
+    assert 'r["site_id"] == "home_001"' in query
     assert 'group(columns: ["device_id"])' in query
     assert '|> sort(columns: ["_time"], desc: true)' in query
     assert "|> limit(n: 1)" in query
@@ -332,6 +472,11 @@ def test_get_latest_readings_returns_empty_list(
     readings = repository.get_latest_readings()
 
     assert readings == []
+
+
+# ---------------------------------------------------------
+# Historical device reading tests
+# ---------------------------------------------------------
 
 
 def test_get_device_readings_returns_history(
@@ -353,15 +498,20 @@ def test_get_device_readings_returns_history(
 
     table = create_mock_table(records)
 
-    client.query_api.return_value.query.return_value = [table]
+    client.query_api.return_value.query.return_value = [
+        table
+    ]
 
     readings = repository.get_device_readings(
         device_id="hvac_001",
     )
 
     assert len(readings) == 2
+
     assert readings[0]["device_id"] == "hvac_001"
     assert readings[0]["power_w"] == 1000.0
+
+    assert readings[1]["device_id"] == "hvac_001"
     assert readings[1]["power_w"] == 1500.0
 
 
@@ -383,6 +533,7 @@ def test_get_device_readings_filters_device_and_time_range(
     ]
 
     assert 'r["device_id"] == "fridge_001"' in query
+    assert 'r["site_id"] == "home_001"' in query
     assert "range(start: -7d)" in query
 
 

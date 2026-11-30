@@ -19,6 +19,10 @@ class TelemetryReadingResponse(BaseModel):
     frequency_hz: Optional[float] = None
     power_factor: Optional[float] = None
 
+    # Device status metadata
+    state: str = "UNKNOWN"
+    operating_mode: str = "UNKNOWN"
+
 
 class EnergySummaryResponse(BaseModel):
     """API response containing current energy consumption summary."""

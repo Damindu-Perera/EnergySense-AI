@@ -41,6 +41,23 @@ def _validate_numeric_field(
     return value
 
 
+def _validate_metadata_field(
+    payload: dict,
+    field_name: str,
+) -> str:
+    """Validate and return a telemetry metadata field."""
+
+    value = payload.get(field_name, "UNKNOWN")
+
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+
+    if not value.strip():
+        raise ValueError(f"{field_name} cannot be empty")
+
+    return value
+
+
 def validate_telemetry_message(
     topic: str,
     payload_text: str,
@@ -167,7 +184,14 @@ def validate_telemetry_message(
         raise ValueError("power_factor must be between 0 and 1")
 
     # --------------------------------------------------
-    # 7. Create validated telemetry model
+    # 7. Validate device metadata
+    # --------------------------------------------------
+
+    state = _validate_metadata_field(payload, "state")
+    operating_mode = _validate_metadata_field(payload, "operating_mode")
+
+    # --------------------------------------------------
+    # 8. Create validated telemetry model
     # --------------------------------------------------
 
     return TelemetryReading(
@@ -181,4 +205,6 @@ def validate_telemetry_message(
         energy_wh=energy_wh,
         frequency_hz=frequency_hz,
         power_factor=power_factor,
+        state=state,
+        operating_mode=operating_mode,
     )

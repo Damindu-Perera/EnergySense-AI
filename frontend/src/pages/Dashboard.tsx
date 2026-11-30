@@ -1,3 +1,4 @@
+
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
@@ -123,6 +124,47 @@ function formatPower(powerW: number | null) {
   }
 
   return `${powerW.toFixed(2)} W`
+}
+
+// ─────────────────────────────────────────────
+// DEVICE STATUS HELPERS
+// ─────────────────────────────────────────────
+
+function formatOperatingMode(mode: string) {
+  const modes: Record<string, string> = {
+    HVAC_ACTIVE: 'HVAC Active',
+    HVAC_IDLE: 'HVAC Idle',
+    WATER_HEATING: 'Water Heating',
+    HEATER_IDLE: 'Heater Idle',
+    COMPRESSOR_CYCLE: 'Compressor Cycle',
+    COMPRESSOR_IDLE: 'Compressor Idle',
+    LIGHTING: 'Lighting',
+    LIGHTS_OFF: 'Lights Off',
+    HEATING: 'Heating',
+    WASHING: 'Washing',
+    RINSING: 'Rinsing',
+    SPINNING: 'Spinning',
+    IDLE: 'Idle',
+    UNKNOWN: 'Status Unknown',
+  }
+
+  return modes[mode] ?? mode
+}
+
+function isDeviceActive(state: string) {
+  return ['RUNNING', 'ON'].includes(state.toUpperCase())
+}
+
+function formatDeviceState(state: string) {
+  const states: Record<string, string> = {
+    RUNNING: 'Running',
+    ON: 'On',
+    STANDBY: 'Standby',
+    OFF: 'Off',
+    UNKNOWN: 'Unknown',
+  }
+
+  return states[state.toUpperCase()] ?? state
 }
 
 // ─────────────────────────────────────────────
@@ -374,7 +416,6 @@ function Dashboard() {
                   y2="1"
                 >
                   <stop offset="0%" stopColor="#4ade80" stopOpacity={0.3} />
-
                   <stop offset="95%" stopColor="#4ade80" stopOpacity={0} />
                 </linearGradient>
               </defs>
@@ -463,19 +504,31 @@ function Dashboard() {
             )}
 
             {devices.map((device) => {
-              const isActive = (device.power_w ?? 0) > 1
+              const isActive = isDeviceActive(device.state)
+
+              const statusColor = isActive
+                ? 'text-green-400'
+                : device.state.toUpperCase() === 'UNKNOWN'
+                  ? 'text-yellow-400'
+                  : 'text-slate-400'
+
+              const statusDot = isActive
+                ? 'bg-green-400'
+                : device.state.toUpperCase() === 'UNKNOWN'
+                  ? 'bg-yellow-400'
+                  : 'bg-slate-500'
 
               return (
                 <div
                   key={device.device_id}
                   className="flex items-center justify-between gap-4 p-4"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div className="rounded-lg bg-slate-800 p-2">
                       <Cpu className="h-4 w-4 text-slate-400" />
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-sm font-medium text-white">
                         {formatDeviceName(
                           device.device_type,
@@ -487,27 +540,25 @@ function Dashboard() {
                         {device.device_id} ·{' '}
                         {formatDeviceLocation(device.device_type)}
                       </p>
+
+                      <p className={`mt-1 text-xs font-medium ${statusColor}`}>
+                        {formatOperatingMode(device.operating_mode)}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="text-right">
+                  <div className="shrink-0 text-right">
                     <p className="text-sm font-medium text-white">
                       {formatPower(device.power_w)}
                     </p>
 
                     <div className="mt-1 flex items-center justify-end gap-1.5">
                       <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          isActive ? 'bg-green-400' : 'bg-slate-500'
-                        }`}
+                        className={`h-1.5 w-1.5 rounded-full ${statusDot}`}
                       />
 
-                      <span
-                        className={`text-xs ${
-                          isActive ? 'text-green-400' : 'text-slate-500'
-                        }`}
-                      >
-                        {isActive ? 'Active' : 'Standby'}
+                      <span className={`text-xs ${statusColor}`}>
+                        {formatDeviceState(device.state)}
                       </span>
                     </div>
                   </div>
