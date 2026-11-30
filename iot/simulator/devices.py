@@ -29,8 +29,11 @@ class SimulatedDevice:
         self.washing_cycle_start: datetime | None = None
         self.washing_cycle_duration_minutes = 60
 
-        # Lighting occupancy state
+        # Lighting occupancy and state
         self.is_occupied = False
+        self.lighting_initialized = False
+        self.lights_are_on = False
+        self.lighting_state_until: datetime | None = None
 
     def generate_power(self, timestamp: datetime) -> float:
         """
@@ -251,45 +254,78 @@ class SimulatedDevice:
     # Lighting
     # --------------------------------------------------
 
-    def _simulate_lighting(
-        self,
-        timestamp: datetime,
-    ) -> float:
-        """
-        Lighting behavior depends on time of day and occupancy.
-
-        During daytime:
-            Lights are normally off.
-
-        During evening/night:
-            Occupancy increases the probability of lighting usage.
-        """
-
+    def _simulate_lighting(self, timestamp: datetime) -> float:
         hour = timestamp.hour
 
-        # Daytime: 06:00–18:00
-        if 6 <= hour < 18:
-            self.is_occupied = self.rng.random() < 0.20
+        is_daytime = 6 <= hour < 18
+
+        # Initialize occupancy and lighting state once.
+        if not self.lighting_initialized:
+            occupancy_probability = 0.20 if is_daytime else 0.75
+            self.is_occupied = (
+                self.rng.random() < occupancy_probability
+            )
 
             if self.is_occupied:
+                light_probability = 0.40 if is_daytime else 0.90
+                self.lights_are_on = (
+                    self.rng.random() < light_probability
+                )
+            else:
+                self.lights_are_on = False
+
+            self.lighting_initialized = True
+
+            # Schedule the next occupancy transition.
+            if is_daytime:
+                duration_minutes = self.rng.randint(30, 120)
+            else:
+                duration_minutes = self.rng.randint(20, 90)
+
+            self.lighting_state_until = (
+                timestamp + timedelta(minutes=duration_minutes)
+            )
+
+        # Update occupancy only when its scheduled duration expires.
+        if (
+            self.lighting_state_until is not None
+            and timestamp >= self.lighting_state_until
+        ):
+            self.is_occupied = not self.is_occupied
+
+            if self.is_occupied:
+                light_probability = 0.40 if is_daytime else 0.90
+                self.lights_are_on = (
+                    self.rng.random() < light_probability
+                )
+            else:
+                self.lights_are_on = False
+
+            # Schedule the next occupancy transition.
+            if is_daytime:
+                duration_minutes = self.rng.randint(30, 120)
+            else:
+                duration_minutes = self.rng.randint(20, 90)
+
+            self.lighting_state_until = (
+                timestamp + timedelta(minutes=duration_minutes)
+            )
+
+        # Generate power based on the persistent lighting state.
+        if self.lights_are_on:
+            if is_daytime:
                 return self._random_power(
                     self.config.rated_power_w * 0.10,
                     self.config.rated_power_w * 0.50,
                 )
 
-            return self._random_power(0, 10)
-
-        # Evening and nighttime
-        self.is_occupied = self.rng.random() < 0.75
-
-        if self.is_occupied:
             return self._random_power(
                 self.config.rated_power_w * 0.30,
                 self.config.rated_power_w,
             )
 
+        # Lights are off.
         return self._random_power(0, 10)
-
     # --------------------------------------------------
     # Washing machine
     # --------------------------------------------------
