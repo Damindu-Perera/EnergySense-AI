@@ -43,6 +43,10 @@ class TelemetryReading:
     frequency_hz: float
     power_factor: float
 
+    # Device status metadata
+    state: str = "UNKNOWN"
+    operating_mode: str = "UNKNOWN"
+
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:
             raise ValueError("timestamp must be timezone-aware")

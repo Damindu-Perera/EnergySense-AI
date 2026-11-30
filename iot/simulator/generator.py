@@ -4,6 +4,7 @@ from typing import List
 from .devices import SimulatedDevice
 from .models import TelemetryReading
 
+
 class EnergySimulator:
     """
     Coordinates simulated devices and generates telemetry readings.
@@ -58,6 +59,9 @@ class EnergySimulator:
         for device in self.devices:
             power_w = device.generate_power(timestamp)
 
+            # Get the device's current state and operating mode.
+            state, operating_mode = device.get_operating_status()
+
             # Calculate current using real power, voltage and power factor.
             current_a = power_w / (
                 self.voltage_v * device.config.power_factor
@@ -79,22 +83,36 @@ class EnergySimulator:
                 energy_wh=round(energy_wh, 4),
                 frequency_hz=self.frequency_hz,
                 power_factor=device.config.power_factor,
+                state=state,
+                operating_mode=operating_mode,
             )
 
             readings.append(reading)
 
         return readings
 
-    def total_power(self, readings: List[TelemetryReading]) -> float:
+    def total_power(
+        self,
+        readings: List[TelemetryReading],
+    ) -> float:
         """
         Calculate the total power consumption of all readings.
         """
 
-        return round(sum(reading.power_w for reading in readings), 2)
+        return round(
+            sum(reading.power_w for reading in readings),
+            2,
+        )
 
-    def total_energy(self, readings: List[TelemetryReading]) -> float:
+    def total_energy(
+        self,
+        readings: List[TelemetryReading],
+    ) -> float:
         """
         Calculate the total energy consumed during this cycle.
         """
 
-        return round(sum(reading.energy_wh for reading in readings), 4)
+        return round(
+            sum(reading.energy_wh for reading in readings),
+            4,
+        )
