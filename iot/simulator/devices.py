@@ -27,8 +27,18 @@ class SimulatedDevice:
 
         # Washing machine state
         self.washing_cycle_start: datetime | None = None
-        self.washing_cycle_duration_minutes = 60
 
+        self.washing_phase_durations = {
+            "heating": 15,
+            "washing": 25,
+            "rinsing": 15,
+            "spinning": 10,
+        }
+
+        self.washing_cycle_duration_minutes = sum(
+            self.washing_phase_durations.values()
+        )
+        self.washing_phase = "idle"
         # Lighting occupancy and state
         self.is_occupied = False
         self.lighting_initialized = False
@@ -330,78 +340,71 @@ class SimulatedDevice:
     # Washing machine
     # --------------------------------------------------
 
-    def _simulate_washing_machine(
-        self,
-        timestamp: datetime,
-    ) -> float:
-        """
-        Simulate a washing machine with operating phases.
-
-        Cycle:
-            0–15 minutes: Water heating
-            15–40 minutes: Washing
-            40–55 minutes: Spinning
-            55–60 minutes: Finishing
-
-        The machine remains idle between cycles.
-        """
-
-        # Start a new cycle when idle.
+    def _simulate_washing_machine(self, timestamp: datetime) -> float:
+        # Start a new washing cycle occasionally.
         if self.washing_cycle_start is None:
-
-            # Low probability of starting a new wash cycle.
             if self.rng.random() < 0.005:
                 self.washing_cycle_start = timestamp
                 self.is_active = True
-
-                self.washing_cycle_duration_minutes = (
-                    self.rng.randint(55, 75)
+                self.washing_cycle_duration_minutes = sum(
+                    self.washing_phase_durations.values()
                 )
-
             else:
                 self.is_active = False
+                self.washing_phase = "idle"
                 return self._random_power(1, 5)
 
         elapsed_minutes = (
             timestamp - self.washing_cycle_start
         ).total_seconds() / 60
 
-        cycle_duration = (
-            self.washing_cycle_duration_minutes
-        )
+        cycle_duration = self.washing_cycle_duration_minutes
 
-        # Cycle completed
+        # End the cycle when its duration is reached.
         if elapsed_minutes >= cycle_duration:
             self.washing_cycle_start = None
             self.is_active = False
-
+            self.washing_phase = "idle"
             return self._random_power(1, 5)
 
-        self.is_active = True
+        # Determine the current washing phase.
+        heating_duration = self.washing_phase_durations["heating"]
+        washing_duration = self.washing_phase_durations["washing"]
+        rinsing_duration = self.washing_phase_durations["rinsing"]
+        spinning_duration = self.washing_phase_durations["spinning"]
 
-        # Phase 1: Water heating
-        if elapsed_minutes < 15:
+        if elapsed_minutes < heating_duration:
+            self.washing_phase = "heating"
+
+            # Water heating uses high electrical power.
             return self._random_power(
                 self.config.rated_power_w * 0.70,
                 self.config.rated_power_w,
             )
 
-        # Phase 2: Washing
-        if elapsed_minutes < 40:
+        elif elapsed_minutes < heating_duration + washing_duration:
+            self.washing_phase = "washing"
+
+            # Washing motor operates at relatively low power.
             return self._random_power(
                 self.config.rated_power_w * 0.15,
                 self.config.rated_power_w * 0.35,
             )
 
-        # Phase 3: Spinning
-        if elapsed_minutes < 55:
+        elif elapsed_minutes < heating_duration + washing_duration + rinsing_duration:
+            self.washing_phase = "rinsing"
+
+            # Water pump and motor use moderate power.
             return self._random_power(
-                self.config.rated_power_w * 0.40,
-                self.config.rated_power_w * 0.70,
+                self.config.rated_power_w * 0.30,
+                self.config.rated_power_w * 0.50,
             )
 
-        # Phase 4: Finishing
-        return self._random_power(
-            self.config.rated_power_w * 0.05,
-            self.config.rated_power_w * 0.15,
-        )
+        else:
+            self.washing_phase = "spinning"
+
+            # Spin cycle uses higher motor power.
+            return self._random_power(
+                self.config.rated_power_w * 0.60,
+                self.config.rated_power_w,
+            )
