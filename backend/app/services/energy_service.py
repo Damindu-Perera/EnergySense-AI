@@ -15,12 +15,7 @@ class EnergyService:
         self,
         repository: Optional[InfluxDBRepository] = None,
     ):
-        """
-        Initialize EnergyService.
-
-        A repository can be injected for testing.
-        Otherwise, a new InfluxDBRepository is created.
-        """
+        """Initialize EnergyService."""
         self.repository = repository or InfluxDBRepository()
 
     def get_latest_readings(
@@ -40,8 +35,7 @@ class EnergyService:
         """
         Calculate a summary of current energy consumption.
 
-        Active devices are determined by their reported state:
-        RUNNING and ON count as active.
+        RUNNING and ON count as active device states.
         STANDBY, OFF and UNKNOWN do not count as active.
         """
 
@@ -108,6 +102,31 @@ class EnergyService:
         return self.repository.get_device_readings(
             device_id=device_id,
             start=start,
+        )
+
+    def get_energy_history(
+        self,
+        start: str = "-24h",
+        window: str = "1h",
+        device_id: Optional[str] = None,
+    ) -> list[dict]:
+        """
+        Return historical energy consumption.
+
+        Args:
+            start: Historical time range, e.g. -24h or -7d.
+            window: Aggregation interval, e.g. 1h or 1d.
+            device_id: Optional device identifier.
+
+        Returns:
+            Energy consumption records in Wh, grouped by device
+            and time window.
+        """
+
+        return self.repository.get_energy_history(
+            start=start,
+            window=window,
+            device_id=device_id,
         )
 
     def close(self) -> None:

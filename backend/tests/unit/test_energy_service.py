@@ -61,6 +61,11 @@ def sample_readings():
     ]
 
 
+# ---------------------------------------------------------
+# Latest reading tests
+# ---------------------------------------------------------
+
+
 def test_get_latest_readings_returns_repository_data(
     energy_service,
     mock_repository,
@@ -89,6 +94,11 @@ def test_get_latest_readings_passes_custom_lookback(
     mock_repository.get_latest_readings.assert_called_once_with(
         lookback="-7d"
     )
+
+
+# ---------------------------------------------------------
+# Current power summary tests
+# ---------------------------------------------------------
 
 
 def test_current_power_summary_calculates_correct_values(
@@ -226,6 +236,11 @@ def test_device_state_comparison_is_case_insensitive(
     assert result["active_device_count"] == 2
 
 
+# ---------------------------------------------------------
+# Device history tests
+# ---------------------------------------------------------
+
+
 def test_get_device_history_returns_repository_data(
     energy_service,
     mock_repository,
@@ -253,6 +268,82 @@ def test_get_device_history_returns_repository_data(
         device_id="hvac_001",
         start="-24h",
     )
+
+
+# ---------------------------------------------------------
+# Historical energy tests
+# ---------------------------------------------------------
+
+
+def test_get_energy_history_returns_repository_data(
+    energy_service,
+    mock_repository,
+):
+    expected_history = [
+        {
+            "time": "2026-11-30T12:00:00+00:00",
+            "site_id": "home_001",
+            "device_id": "hvac_001",
+            "device_type": "hvac",
+            "energy_wh": 25.5,
+        },
+        {
+            "time": "2026-11-30T13:00:00+00:00",
+            "site_id": "home_001",
+            "device_id": "hvac_001",
+            "device_type": "hvac",
+            "energy_wh": 30.2,
+        },
+    ]
+
+    mock_repository.get_energy_history.return_value = expected_history
+
+    result = energy_service.get_energy_history()
+
+    assert result == expected_history
+
+    mock_repository.get_energy_history.assert_called_once_with(
+        start="-24h",
+        window="1h",
+        device_id=None,
+    )
+
+
+def test_get_energy_history_passes_custom_parameters(
+    energy_service,
+    mock_repository,
+):
+    mock_repository.get_energy_history.return_value = []
+
+    result = energy_service.get_energy_history(
+        start="-7d",
+        window="1d",
+        device_id="hvac_001",
+    )
+
+    assert result == []
+
+    mock_repository.get_energy_history.assert_called_once_with(
+        start="-7d",
+        window="1d",
+        device_id="hvac_001",
+    )
+
+
+def test_get_energy_history_returns_empty_list(
+    energy_service,
+    mock_repository,
+):
+    mock_repository.get_energy_history.return_value = []
+
+    result = energy_service.get_energy_history()
+
+    assert result == []
+
+
+# ---------------------------------------------------------
+# Cleanup tests
+# ---------------------------------------------------------
 
 
 def test_close_closes_repository(
