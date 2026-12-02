@@ -1,3 +1,4 @@
+
 from typing import Optional
 
 from backend.app.repositories.influxdb_repository import (
@@ -8,7 +9,7 @@ from backend.app.repositories.influxdb_repository import (
 class EnergyService:
     """Business logic for EnergySense AI energy monitoring."""
 
-    ACTIVE_POWER_THRESHOLD_W = 1.0
+    ACTIVE_STATES = {"RUNNING", "ON"}
 
     def __init__(
         self,
@@ -20,7 +21,6 @@ class EnergyService:
         A repository can be injected for testing.
         Otherwise, a new InfluxDBRepository is created.
         """
-
         self.repository = repository or InfluxDBRepository()
 
     def get_latest_readings(
@@ -40,9 +40,9 @@ class EnergyService:
         """
         Calculate a summary of current energy consumption.
 
-        Returns:
-            Total power, average power, active device count,
-            device count, and highest-consuming device.
+        Active devices are determined by their reported state:
+        RUNNING and ON count as active.
+        STANDBY, OFF and UNKNOWN do not count as active.
         """
 
         readings = self.get_latest_readings(
@@ -70,8 +70,8 @@ class EnergyService:
         active_devices = [
             reading
             for reading in readings
-            if float(reading.get("power_w") or 0)
-            > self.ACTIVE_POWER_THRESHOLD_W
+            if str(reading.get("state") or "UNKNOWN").strip().upper()
+            in self.ACTIVE_STATES
         ]
 
         highest_consuming_device = max(

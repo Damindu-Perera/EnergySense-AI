@@ -1,3 +1,4 @@
+
 from unittest.mock import Mock
 
 import pytest
@@ -27,6 +28,8 @@ def sample_readings():
             "energy_wh": 4.86,
             "frequency_hz": 50.0,
             "power_factor": 0.95,
+            "state": "RUNNING",
+            "operating_mode": "HVAC_ACTIVE",
             "time": "2026-11-30T18:00:00+00:00",
         },
         {
@@ -38,6 +41,8 @@ def sample_readings():
             "energy_wh": 2.78,
             "frequency_hz": 50.0,
             "power_factor": 0.95,
+            "state": "STANDBY",
+            "operating_mode": "HEATER_IDLE",
             "time": "2026-11-30T18:00:00+00:00",
         },
         {
@@ -49,6 +54,8 @@ def sample_readings():
             "energy_wh": 0.006,
             "frequency_hz": 50.0,
             "power_factor": 0.95,
+            "state": "STANDBY",
+            "operating_mode": "COMPRESSOR_IDLE",
             "time": "2026-11-30T18:00:00+00:00",
         },
     ]
@@ -100,7 +107,7 @@ def test_current_power_summary_calculates_correct_values(
     )
 
     assert result["device_count"] == 3
-    assert result["active_device_count"] == 3
+    assert result["active_device_count"] == 1
 
     assert result["highest_consuming_device"] == "hvac_001"
     assert result["highest_consuming_device_power_w"] == 3500.0
@@ -133,23 +140,90 @@ def test_current_power_summary_counts_active_devices(
 ):
     mock_repository.get_latest_readings.return_value = [
         {
-            "device_id": "device_001",
+            "device_id": "hvac_001",
             "power_w": 500.0,
+            "state": "RUNNING",
         },
         {
-            "device_id": "device_002",
-            "power_w": 0.5,
+            "device_id": "light_001",
+            "power_w": 50.0,
+            "state": "ON",
         },
         {
-            "device_id": "device_003",
+            "device_id": "heater_001",
+            "power_w": 200.0,
+            "state": "STANDBY",
+        },
+        {
+            "device_id": "fridge_001",
+            "power_w": 5.0,
+            "state": "STANDBY",
+        },
+        {
+            "device_id": "washer_001",
             "power_w": 0.0,
+            "state": "OFF",
+        },
+        {
+            "device_id": "unknown_001",
+            "power_w": 10.0,
+            "state": "UNKNOWN",
         },
     ]
 
     result = energy_service.get_current_power_summary()
 
-    assert result["device_count"] == 3
-    assert result["active_device_count"] == 1
+    assert result["device_count"] == 6
+    assert result["active_device_count"] == 2
+
+
+def test_missing_device_state_is_not_counted_as_active(
+    energy_service,
+    mock_repository,
+):
+    mock_repository.get_latest_readings.return_value = [
+        {
+            "device_id": "device_001",
+            "power_w": 100.0,
+        },
+        {
+            "device_id": "device_002",
+            "power_w": 200.0,
+            "state": None,
+        },
+    ]
+
+    result = energy_service.get_current_power_summary()
+
+    assert result["device_count"] == 2
+    assert result["active_device_count"] == 0
+
+
+def test_device_state_comparison_is_case_insensitive(
+    energy_service,
+    mock_repository,
+):
+    mock_repository.get_latest_readings.return_value = [
+        {
+            "device_id": "device_001",
+            "power_w": 100.0,
+            "state": "running",
+        },
+        {
+            "device_id": "device_002",
+            "power_w": 100.0,
+            "state": "on",
+        },
+        {
+            "device_id": "device_003",
+            "power_w": 100.0,
+            "state": "standby",
+        },
+    ]
+
+    result = energy_service.get_current_power_summary()
+
+    assert result["active_device_count"] == 2
 
 
 def test_get_device_history_returns_repository_data(
@@ -171,14 +245,13 @@ def test_get_device_history_returns_repository_data(
 
     result = energy_service.get_device_history(
         device_id="hvac_001",
-        start="-12h",
     )
 
     assert result == expected_history
 
     mock_repository.get_device_readings.assert_called_once_with(
         device_id="hvac_001",
-        start="-12h",
+        start="-24h",
     )
 
 
