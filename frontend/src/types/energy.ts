@@ -1,3 +1,4 @@
+
 export interface TelemetryReading {
   time: string | null;
   site_id: string | null;
@@ -11,7 +12,6 @@ export interface TelemetryReading {
   frequency_hz: number | null;
   power_factor: number | null;
 
-  // Device status metadata
   state: string;
   operating_mode: string;
 }
@@ -24,4 +24,40 @@ export interface EnergySummary {
   highest_consuming_device: string | null;
   highest_consuming_device_power_w: number;
   devices: TelemetryReading[];
+}
+
+// Historical energy record returned by the API
+export interface EnergyHistoryPoint {
+  time: string;
+  site_id: string;
+  device_id: string;
+  device_type: string | null;
+  energy_wh: number;
+}
+
+// Historical API response
+export interface EnergyHistoryResponse {
+  start: string;
+  window: string;
+  device_id: string | null;
+  records: EnergyHistoryPoint[];
+}
+
+// Supported historical query parameters
+export type EnergyHistoryStart =
+  | "-1h"
+  | "-24h"
+  | "-7d"
+  | "-30d";
+
+export type EnergyHistoryWindow =
+  | "15m"
+  | "1h"
+  | "6h"
+  | "1d";
+
+export interface EnergyHistoryParams {
+  start?: EnergyHistoryStart;
+  window?: EnergyHistoryWindow;
+  device_id?: string;
 }
