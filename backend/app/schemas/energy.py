@@ -1,5 +1,6 @@
+
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -19,7 +20,6 @@ class TelemetryReadingResponse(BaseModel):
     frequency_hz: Optional[float] = None
     power_factor: Optional[float] = None
 
-    # Device status metadata
     state: str = "UNKNOWN"
     operating_mode: str = "UNKNOWN"
 
@@ -37,5 +37,27 @@ class EnergySummaryResponse(BaseModel):
     highest_consuming_device_power_w: float = Field(ge=0)
 
     devices: list[TelemetryReadingResponse] = Field(
+        default_factory=list
+    )
+
+
+class EnergyHistoryPointResponse(BaseModel):
+    """One historical energy consumption record."""
+
+    time: datetime
+    site_id: str
+    device_id: str
+    device_type: Optional[str] = None
+    energy_wh: float = Field(ge=0)
+
+
+class EnergyHistoryResponse(BaseModel):
+    """Historical energy consumption API response."""
+
+    start: str
+    window: str
+    device_id: Optional[str] = None
+
+    records: list[EnergyHistoryPointResponse] = Field(
         default_factory=list
     )
