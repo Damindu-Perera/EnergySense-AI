@@ -262,3 +262,85 @@ def test_live_prediction_rejects_invalid_energy_values():
         EnergyFeatureEngineer.create_prediction_features(
             dataframe
         )
+
+
+# ---------------------------------------------------------
+# Recursive multi-horizon forecasting tests
+# ---------------------------------------------------------
+
+def test_recursive_forecast_generates_24_hour_predictions(hourly_data):
+    def predictor(features):
+        return float(features.iloc[0]["lag_1"]) + 0.1
+
+    result = EnergyFeatureEngineer.generate_recursive_forecast(
+        hourly_data,
+        predictor,
+        horizon=24,
+    )
+
+    assert len(result) == 24
+
+    assert result["predicted_energy_kwh"].notna().all()
+
+    assert (
+        result["predicted_energy_kwh"] >= 0
+    ).all()
+
+
+def test_recursive_forecast_has_consecutive_timestamps(hourly_data):
+    result = EnergyFeatureEngineer.generate_recursive_forecast(
+        hourly_data,
+        lambda features: 2.0,
+        horizon=24,
+    )
+
+    differences = result["target_time"].diff().dropna()
+
+    assert (
+        differences == pd.Timedelta(hours=1)
+    ).all()
+
+
+def test_recursive_forecast_uses_previous_prediction(hourly_data):
+    received_lags = []
+
+    def predictor(features):
+        received_lags.append(
+            float(features.iloc[0]["lag_1"])
+        )
+
+        return 5.0
+
+    EnergyFeatureEngineer.generate_recursive_forecast(
+        hourly_data,
+        predictor,
+        horizon=3,
+    )
+
+    assert received_lags[0] == 60.0
+    assert received_lags[1] == 5.0
+    assert received_lags[2] == 5.0
+
+
+def test_recursive_forecast_rejects_invalid_horizon(hourly_data):
+    with pytest.raises(
+        ValueError,
+        match="positive integer",
+    ):
+        EnergyFeatureEngineer.generate_recursive_forecast(
+            hourly_data,
+            lambda features: 2.0,
+            horizon=0,
+        )
+
+
+def test_recursive_forecast_rejects_negative_prediction(hourly_data):
+    with pytest.raises(
+        ValueError,
+        match="non-negative",
+    ):
+        EnergyFeatureEngineer.generate_recursive_forecast(
+            hourly_data,
+            lambda features: -1.0,
+            horizon=1,
+        )

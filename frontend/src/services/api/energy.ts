@@ -3,6 +3,9 @@ import type {
   EnergySummary,
   EnergyHistoryResponse,
   EnergyHistoryParams,
+  EnergyForecast,
+  ForecastHorizon,
+  MultiHorizonForecast,
 } from "../../types/energy";
 
 const API_BASE_URL =
@@ -52,6 +55,44 @@ export async function getEnergyHistory(
   if (!response.ok) {
     throw new Error(
       `Failed to fetch historical energy data: ${response.status} ${response.statusText}`
+    );
+  }
+
+  return response.json();
+}
+
+// Fetch AI next-hour energy forecast
+export async function getNextHourForecast(): Promise<EnergyForecast> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/forecast/next-hour`
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch energy forecast: ${response.status} ${response.statusText}`
+    );
+  }
+
+  return response.json();
+}
+
+// Fetch multi-horizon energy forecasts
+export async function getMultiHorizonForecast(
+  horizon: ForecastHorizon
+): Promise<MultiHorizonForecast> {
+  const endpoints: Record<ForecastHorizon, string> = {
+    "24h": "next-24-hours",
+    "7d": "next-7-days",
+    "30d": "next-30-days",
+  };
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/forecast/${endpoints[horizon]}`
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch ${horizon} forecast: ${response.status} ${response.statusText}`
     );
   }
 

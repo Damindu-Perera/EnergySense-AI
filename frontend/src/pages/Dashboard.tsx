@@ -13,6 +13,7 @@ import DeviceConsumptionChart from "../components/dashboard/DeviceConsumptionCha
 import AIEnergyAssistant from "../components/dashboard/AIEnergyAssistant";
 
 import { getCurrentEnergy, getEnergyHistory } from "../services/api/energy";
+import EnergyForecastCard from "../components/dashboard/EnergyForecastCard";
 
 function formatPower(power: number | undefined) {
   if (power === undefined || power === null) return "—";
@@ -136,6 +137,11 @@ function Dashboard() {
             </article>
           );
         })}
+      </section>
+
+      {/* AI Energy Forecast */}
+      <section className="grid grid-cols-1 gap-5">
+        <EnergyForecastCard />
       </section>
 
       {/* Analytics and smart home overview */}

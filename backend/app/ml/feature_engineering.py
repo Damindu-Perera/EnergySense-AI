@@ -65,18 +65,14 @@ class EnergyFeatureEngineer:
         if data.empty:
             return pd.Series(dtype=float, name="energy_kwh")
 
-        # Align timestamps to the start of their hour.
         data["time"] = data["time"].dt.floor("h")
 
-        # Combine duplicate hourly observations.
         data = (
             data.groupby("time")["energy_kwh"]
             .sum()
             .sort_index()
         )
 
-        # Create a continuous hourly timeline.
-        # Missing observations remain NaN, never zero.
         hourly_index = pd.date_range(
             start=data.index.min(),
             end=data.index.max(),
@@ -133,21 +129,26 @@ class EnergyFeatureEngineer:
         features["hour_sin"] = np.sin(
             2 * np.pi * target_times.hour / 24
         )
+
         features["hour_cos"] = np.cos(
             2 * np.pi * target_times.hour / 24
         )
+
         features["day_of_week_sin"] = np.sin(
             2 * np.pi * target_times.day_of_week / 7
         )
+
         features["day_of_week_cos"] = np.cos(
             2 * np.pi * target_times.day_of_week / 7
         )
+
         features["is_weekend"] = (
             target_times.day_of_week >= 5
         ).astype(int)
 
         features["lag_1"] = energy
         features["lag_2"] = energy.shift(1)
+
         features["rolling_mean_3"] = energy.rolling(
             window=3,
             min_periods=3,
@@ -231,3 +232,94 @@ class EnergyFeatureEngineer:
                 *cls.FEATURE_COLUMNS,
             ],
         )
+
+    @classmethod
+    def generate_recursive_forecast(
+        cls,
+        dataframe: pd.DataFrame,
+        predictor,
+        horizon: int = 24,
+    ) -> pd.DataFrame:
+        """
+        Generate recursive household energy predictions.
+
+        Each prediction becomes an input for the following hour.
+        """
+
+        if (
+            not isinstance(horizon, int)
+            or isinstance(horizon, bool)
+            or horizon < 1
+        ):
+            raise ValueError(
+                "Forecast horizon must be a positive integer."
+            )
+
+        if not callable(predictor):
+            raise TypeError("Predictor must be callable.")
+
+        prediction_features = cls.create_prediction_features(dataframe)
+
+        hourly_energy = cls._prepare_hourly_data(dataframe).copy()
+
+        predictions = []
+
+        for _ in range(horizon):
+
+            # Predict the next hour.
+            prediction = predictor(prediction_features)
+
+            predicted_value = float(prediction)
+
+            if (
+                not np.isfinite(predicted_value)
+                or predicted_value < 0
+            ):
+                raise ValueError(
+                    "Predictions must be finite and non-negative."
+                )
+
+            target_time = prediction_features.iloc[0]["target_time"]
+
+            predictions.append({
+                "target_time": target_time,
+                "predicted_energy_kwh": predicted_value,
+            })
+
+            # Add the prediction to the hourly timeline.
+            hourly_energy.loc[target_time] = predicted_value
+
+            # Generate features for the following hour.
+            latest_values = hourly_energy.iloc[-3:]
+
+            if latest_values.isna().any():
+                raise ValueError(
+                    "Cannot generate recursive forecast from missing data."
+                )
+
+            next_target_time = (
+                hourly_energy.index[-1] + pd.Timedelta(hours=1)
+            )
+
+            features = cls._create_time_features(next_target_time)
+
+            values = latest_values.to_numpy(dtype=float)
+
+            features.update({
+                "lag_1": float(values[-1]),
+                "lag_2": float(values[-2]),
+                "rolling_mean_3": float(values.mean()),
+            })
+
+            prediction_features = pd.DataFrame(
+                [{
+                    "target_time": next_target_time,
+                    **features,
+                }],
+                columns=[
+                    "target_time",
+                    *cls.FEATURE_COLUMNS,
+                ],
+            )
+
+        return pd.DataFrame(predictions)

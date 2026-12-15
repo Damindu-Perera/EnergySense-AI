@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom'
 
 import DashboardLayout from './layouts/DashboardLayout'
 import Dashboard from './pages/Dashboard'
+import Forecasting from './pages/Forecasting'
 
 function App() {
   return (
@@ -28,7 +29,7 @@ function App() {
 
           <Route
             path="/forecasting"
-            element={<PlaceholderPage title="AI Forecasts" />}
+            element={<Forecasting />}
           />
 
           <Route

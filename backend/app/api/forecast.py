@@ -1,19 +1,19 @@
 
-"""API endpoints for energy forecasting."""
+from fastapi import APIRouter, HTTPException, status
 
-from fastapi import APIRouter, HTTPException
-
-from backend.app.schemas.forecast import EnergyForecastResponse
+from backend.app.schemas.forecast import (
+    EnergyForecastResponse,
+    MultiHorizonForecastResponse,
+)
 from backend.app.services.forecasting_service import (
     ForecastModelUnavailableError,
     ForecastingService,
     InsufficientForecastDataError,
 )
 
-
 router = APIRouter(
     prefix="/forecast",
-    tags=["Forecasting"],
+    tags=["Forecast"],
 )
 
 
@@ -22,30 +22,62 @@ router = APIRouter(
     response_model=EnergyForecastResponse,
 )
 def get_next_hour_forecast():
-    """Predict household energy consumption for the next hour."""
-
     service = ForecastingService()
 
     try:
         return service.get_next_hour_forecast()
 
-    except ForecastModelUnavailableError as exc:
+    except (
+        ForecastModelUnavailableError,
+        InsufficientForecastDataError,
+    ) as exc:
         raise HTTPException(
-            status_code=503,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
-        ) from exc
-
-    except InsufficientForecastDataError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=str(exc),
-        ) from exc
-
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Unable to generate the energy forecast.",
         ) from exc
 
     finally:
         service.close()
+
+
+def generate_forecast(horizon: int):
+    service = ForecastingService()
+
+    try:
+        return service.get_multi_horizon_forecast(horizon=horizon)
+
+    except (
+        ForecastModelUnavailableError,
+        InsufficientForecastDataError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    finally:
+        service.close()
+
+
+@router.get(
+    "/next-24-hours",
+    response_model=MultiHorizonForecastResponse,
+)
+def get_next_24_hours_forecast():
+    return generate_forecast(24)
+
+
+@router.get(
+    "/next-7-days",
+    response_model=MultiHorizonForecastResponse,
+)
+def get_next_7_days_forecast():
+    return generate_forecast(168)
+
+
+@router.get(
+    "/next-30-days",
+    response_model=MultiHorizonForecastResponse,
+)
+def get_next_30_days_forecast():
+    return generate_forecast(720)

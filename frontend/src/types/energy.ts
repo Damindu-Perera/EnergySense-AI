@@ -26,7 +26,6 @@ export interface EnergySummary {
   devices: TelemetryReading[];
 }
 
-// Historical energy record returned by the API
 export interface EnergyHistoryPoint {
   time: string;
   site_id: string;
@@ -35,7 +34,6 @@ export interface EnergyHistoryPoint {
   energy_wh: number;
 }
 
-// Historical API response
 export interface EnergyHistoryResponse {
   start: string;
   window: string;
@@ -43,7 +41,6 @@ export interface EnergyHistoryResponse {
   records: EnergyHistoryPoint[];
 }
 
-// Supported historical query parameters
 export type EnergyHistoryStart =
   | "-1h"
   | "-24h"
@@ -60,4 +57,30 @@ export interface EnergyHistoryParams {
   start?: EnergyHistoryStart;
   window?: EnergyHistoryWindow;
   device_id?: string;
+}
+
+// AI energy forecasting response
+export interface EnergyForecast {
+  target_time: string;
+  predicted_energy_kwh: number;
+  unit: string;
+  model: string;
+}
+
+
+export type ForecastHorizon = "24h" | "7d" | "30d";
+
+export interface EnergyForecastPoint {
+  target_time: string;
+  predicted_energy_kwh: number;
+}
+
+export interface MultiHorizonForecast {
+  horizon_hours: number;
+  total_predicted_energy_kwh: number;
+  average_hourly_energy_kwh: number;
+  unit: string;
+  model: string;
+  forecast_type: string;
+  forecasts: EnergyForecastPoint[];
 }
