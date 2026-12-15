@@ -72,3 +72,6 @@ logs/
 # Docker
 # ==============================
 docker-compose.override.yml
+
+# Machine learning model artifacts
+*.joblib

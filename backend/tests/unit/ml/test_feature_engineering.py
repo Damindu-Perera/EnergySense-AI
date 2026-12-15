@@ -23,6 +23,10 @@ def hourly_data():
     })
 
 
+# ---------------------------------------------------------
+# Historical feature engineering tests
+# ---------------------------------------------------------
+
 def test_creates_expected_feature_columns(hourly_data):
     result = EnergyFeatureEngineer.create_features(hourly_data)
 
@@ -35,10 +39,12 @@ def test_creates_features_for_one_hour_ahead(hourly_data):
     first = result.iloc[0]
 
     assert first["target_time"] == pd.Timestamp(
-        "2026-01-06 00:00:00", tz="UTC"
+        "2026-01-05 03:00:00",
+        tz="UTC",
     )
-    assert first["lag_1"] == 24.0
-    assert first["target_energy_kwh"] == 25.0
+
+    assert first["lag_1"] == 3.0
+    assert first["target_energy_kwh"] == 4.0
 
 
 def test_calculates_lag_features_correctly(hourly_data):
@@ -46,18 +52,16 @@ def test_calculates_lag_features_correctly(hourly_data):
 
     first = result.iloc[0]
 
-    assert first["lag_1"] == 24.0
-    assert first["lag_2"] == 23.0
-    assert first["lag_24"] == 1.0
+    assert first["lag_1"] == 3.0
+    assert first["lag_2"] == 2.0
 
 
-def test_calculates_rolling_averages(hourly_data):
+def test_calculates_three_hour_rolling_average(hourly_data):
     result = EnergyFeatureEngineer.create_features(hourly_data)
 
     first = result.iloc[0]
 
-    assert first["rolling_mean_3"] == 23.0
-    assert first["rolling_mean_24"] == 12.5
+    assert first["rolling_mean_3"] == 2.0
 
 
 def test_creates_cyclical_time_features(hourly_data):
@@ -65,8 +69,13 @@ def test_creates_cyclical_time_features(hourly_data):
 
     first = result.iloc[0]
 
-    assert first["hour_sin"] == pytest.approx(0.0, abs=1e-10)
-    assert first["hour_cos"] == pytest.approx(1.0, abs=1e-10)
+    assert first["hour_sin"] == pytest.approx(
+        np.sin(2 * np.pi * 3 / 24)
+    )
+
+    assert first["hour_cos"] == pytest.approx(
+        np.cos(2 * np.pi * 3 / 24)
+    )
 
 
 def test_identifies_weekends():
@@ -89,7 +98,10 @@ def test_identifies_weekends():
     ]
 
     assert not saturday_rows.empty
-    assert (saturday_rows["is_weekend"] == 1).all()
+
+    assert (
+        saturday_rows["is_weekend"] == 1
+    ).all()
 
 
 def test_missing_hours_are_not_filled_with_zero(hourly_data):
@@ -98,21 +110,29 @@ def test_missing_hours_are_not_filled_with_zero(hourly_data):
     result = EnergyFeatureEngineer.create_features(dataframe)
 
     assert result["target_energy_kwh"].notna().all()
-    assert not (result["target_energy_kwh"] == 0).any()
 
-    # Missing data must invalidate feature windows that depend on it.
+    assert not (
+        result["target_energy_kwh"] == 0
+    ).any()
+
     assert not (
         result["target_time"]
-        == pd.Timestamp("2026-01-06 07:00:00", tz="UTC")
+        == pd.Timestamp(
+            "2026-01-06 07:00:00",
+            tz="UTC",
+        )
     ).any()
 
 
 def test_empty_dataframe_returns_empty_result():
     result = EnergyFeatureEngineer.create_features(
-        pd.DataFrame(columns=["time", "energy_kwh"])
+        pd.DataFrame(
+            columns=["time", "energy_kwh"]
+        )
     )
 
     assert result.empty
+
     assert list(result.columns) == EnergyFeatureEngineer.OUTPUT_COLUMNS
 
 
@@ -121,13 +141,124 @@ def test_missing_required_column_raises_error():
         "time": ["2026-01-01 00:00:00"]
     })
 
-    with pytest.raises(ValueError, match="missing required columns"):
+    with pytest.raises(
+        ValueError,
+        match="missing required columns",
+    ):
         EnergyFeatureEngineer.create_features(dataframe)
 
 
 def test_unsorted_input_is_handled(hourly_data):
-    dataframe = hourly_data.sample(frac=1, random_state=42)
+    dataframe = hourly_data.sample(
+        frac=1,
+        random_state=42,
+    )
 
     result = EnergyFeatureEngineer.create_features(dataframe)
 
     assert result["target_time"].is_monotonic_increasing
+
+
+# ---------------------------------------------------------
+# Live prediction feature tests
+# ---------------------------------------------------------
+
+def test_creates_features_for_live_prediction(hourly_data):
+    result = EnergyFeatureEngineer.create_prediction_features(
+        hourly_data
+    )
+
+    assert len(result) == 1
+
+    assert "target_time" in result.columns
+
+    assert "target_energy_kwh" not in result.columns
+
+    assert result.iloc[0]["target_time"] == pd.Timestamp(
+        "2026-01-07 12:00:00",
+        tz="UTC",
+    )
+
+
+def test_live_prediction_uses_latest_readings(hourly_data):
+    result = EnergyFeatureEngineer.create_prediction_features(
+        hourly_data
+    )
+
+    prediction = result.iloc[0]
+
+    assert prediction["lag_1"] == 60.0
+    assert prediction["lag_2"] == 59.0
+
+    assert prediction["rolling_mean_3"] == pytest.approx(
+        59.0
+    )
+
+
+def test_live_prediction_rejects_insufficient_history():
+    dataframe = pd.DataFrame({
+        "time": pd.to_datetime(
+            [
+                "2026-01-01 00:00:00",
+                "2026-01-01 02:00:00",
+            ],
+            utc=True,
+        ),
+        "energy_kwh": [1.0, 2.0],
+    })
+
+    with pytest.raises(
+        ValueError,
+        match="Three consecutive",
+    ):
+        EnergyFeatureEngineer.create_prediction_features(
+            dataframe
+        )
+
+
+def test_live_prediction_rejects_empty_data():
+    dataframe = pd.DataFrame(
+        columns=["time", "energy_kwh"]
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="cannot be empty",
+    ):
+        EnergyFeatureEngineer.create_prediction_features(
+            dataframe
+        )
+
+
+def test_live_prediction_rejects_missing_required_column():
+    dataframe = pd.DataFrame({
+        "time": ["2026-01-01 00:00:00"],
+    })
+
+    with pytest.raises(
+        ValueError,
+        match="missing required columns",
+    ):
+        EnergyFeatureEngineer.create_prediction_features(
+            dataframe
+        )
+
+
+def test_live_prediction_rejects_invalid_energy_values():
+    dataframe = pd.DataFrame({
+        "time": pd.date_range(
+            start="2026-01-01 00:00:00",
+            periods=3,
+            freq="1h",
+            tz="UTC",
+        ),
+        "energy_kwh": [1.0, np.inf, 2.0],
+    })
+
+    with pytest.raises(
+        ValueError,
+        match="Three consecutive",
+    ):
+        EnergyFeatureEngineer.create_prediction_features(
+            dataframe
+        )

@@ -1,12 +1,12 @@
-"""
-Main FastAPI application for EnergySense AI.
-"""
+
+"""Main FastAPI application for EnergySense AI."""
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.core.config import settings
 from backend.app.api.energy import router as energy_router
+from backend.app.api.forecast import router as forecast_router
 
 
 app = FastAPI(
@@ -18,7 +18,6 @@ app = FastAPI(
 )
 
 
-# CORS configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -28,16 +27,20 @@ app.add_middleware(
 )
 
 
-# API routers
 app.include_router(
     energy_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    forecast_router,
     prefix="/api/v1",
 )
 
 
 @app.get("/", tags=["Root"])
 def root():
-    """Root endpoint providing basic API information."""
+    """Root endpoint providing basic application information."""
 
     return {
         "name": settings.app_name,
